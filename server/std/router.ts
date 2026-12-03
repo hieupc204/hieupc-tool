@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { type Request, type Response, Router } from 'express';
 import { readRepos } from '../repos.ts';
 import { applyItems, DirtyError, previewItem } from './apply.ts';
+import { repoOverview } from './overview.ts';
 import { detectStack, SKIP_DIRS } from './detect.ts';
 import { headCommit, porcelain } from './git.ts';
 import { StdError } from './safety.ts';
@@ -203,6 +204,17 @@ export function createStdRouter(): Router {
       const item = result.items.find((i) => i.id === req.query.item);
       if (!item) throw new HttpError(404, 'Không có mục này (repo vừa đổi, hãy quét lại)');
       return previewItem(repo, result, item);
+    }),
+  );
+
+  // Tổng quan repo: cây lớp vibe + mã nguồn thật, so với mẫu đang dùng
+  router.get('/std/overview', (req, res) =>
+    send(res, async () => {
+      const repo = await assertSaved(req.query.repo);
+      const result = await scanCached(repo);
+      const t = (await loadTemplates()).find((x) => x.id === result.templateId);
+      if (!t) throw new HttpError(404, `Không có mẫu ${result.templateId}`);
+      return repoOverview(repo, t, result);
     }),
   );
 

@@ -20,6 +20,7 @@ const { loadTemplates, render, renderClaudeMd, templatesDir } = await import('./
 const { detectStack } = await import('./detect.ts');
 const { scanRepo } = await import('./scan.ts');
 const { applyItems, DirtyError, BRANCH } = await import('./apply.ts');
+const { repoOverview } = await import('./overview.ts');
 
 after(() => rmSync(tmp, { recursive: true, force: true }));
 
@@ -249,6 +250,18 @@ describe('STD-05 áp dụng an toàn', () => {
     assert.notEqual(sh(root, 'ls-files', 'CLAUDE.md').trim(), '');
   });
 
+  test('báo file vừa tạo cần điền theo repo: CLAUDE.md và docs còn (điền), không kèm _TEMPLATE', async () => {
+    const root = makeRepo('apply-fillable', { 'package.json': reactPkg });
+    const r = await scanRepo(root, await loadTemplates());
+    const report = await applyItems(root, r.items.filter((i) => i.defaultSelected), { branch: true, commit: true });
+    assert.equal(report.ok, true, report.error ?? '');
+    const fill = report.fillable ?? [];
+    assert.equal(fill[0], 'CLAUDE.md');
+    assert.ok(fill.includes('docs/04_UI_GUIDE.md'));
+    assert.ok(!fill.some((f) => f.includes('_TEMPLATE') || f.startsWith('.claude/')));
+    assert.ok(report.files?.some((f) => f.path === 'docs/04_UI_GUIDE.md' && f.kind === 'add'));
+  });
+
   test('lỗi giữa chừng: repo về nguyên trạng, xoá nhánh vừa tạo', async () => {
     const root = makeRepo('apply-fail', { 'package.json': reactPkg, 'docs/keep.md': 'x\n' });
     const head = sh(root, 'rev-parse', 'HEAD').trim();
@@ -307,5 +320,41 @@ describe('STD-05 áp dụng an toàn', () => {
     assert.equal(report.branch, null);
     assert.ok(existsSync(path.join(root, 'CLAUDE.md')));
     assert.ok(existsSync(path.join(root, '.claude/settings.json')));
+  });
+});
+
+describe('Tổng quan repo', () => {
+  test('lớp vibe: đánh dấu thiếu / còn (điền); mã nguồn: có, repo không có, ngoài mẫu', async () => {
+    const root = makeRepo('overview', {
+      'package.json': reactPkg,
+      'CLAUDE.md': '# x\n\n## Stack\n- React\n',
+      'docs/00_PRODUCT_OVERVIEW.md': '# P\n\n## Mục tiêu\n\n(điền)\n',
+      'src/features/login/index.ts': '',
+      'src/main.tsx': '',
+      'server/index.ts': '',
+      'vite.config.ts': '',
+    });
+    const templates = await loadTemplates();
+    const r = await scanRepo(root, templates);
+    const t = templates.find((x) => x.id === r.templateId)!;
+    assert.equal(t.id, 'react');
+    const o = await repoOverview(root, t, r);
+    const v = (name: string) => o.vibe.find((x) => x.name === name);
+    assert.equal(v('CLAUDE.md')?.file, 'CLAUDE.md');
+    assert.equal(v('settings.json')?.status, 'missing');
+    assert.equal(v('00_PRODUCT_OVERVIEW.md')?.status, 'blank');
+    assert.equal(v('01_ARCHITECTURE.md')?.status, 'missing');
+    const s = (name: string) => o.src.find((x) => x.name === name);
+    assert.equal(s('src/')?.status, 'ok');
+    assert.equal(s('features/')?.status, 'ok');
+    assert.equal(s('<feature>/')?.status, 'ok');
+    assert.match(s('<feature>/')!.note, /login/);
+    assert.equal(s('pages/')?.status, 'absent');
+    assert.equal(s('main.tsx')?.status, 'extra');
+    assert.equal(s('main.tsx')?.file, 'src/main.tsx');
+    assert.equal(s('server/')?.status, 'extra');
+    assert.equal(s('vite.config.ts')?.status, 'ok');
+    // Lớp vibe và thư mục bỏ qua không lặp lại ở phần mã nguồn
+    assert.ok(!o.src.some((x) => x.name === 'CLAUDE.md' || x.name === 'docs/' || x.name === '.git/'));
   });
 });

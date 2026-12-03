@@ -48,6 +48,24 @@ function filesOf(journal: Journal): AppliedFile[] {
   return [...out.values()].sort((a, b) => a.path.localeCompare(b.path));
 }
 
+/** Đánh dấu chỗ trống trong khung docs của mẫu */
+export const PLACEHOLDER = '(điền)';
+
+/** File mới tạo nào cần điền theo repo: CLAUDE.md (lệnh, cấu trúc, quy tắc chung chung) và file còn chỗ (điền). Bỏ file mẫu _TEMPLATE và file *.vibe-new */
+async function fillableOf(root: string, created: string[], sideFiles: string[]): Promise<string[]> {
+  const out: string[] = [];
+  for (const rel of created) {
+    if (sideFiles.includes(rel) || /(^|\/)_TEMPLATE\.md$/.test(rel) || !rel.endsWith('.md')) continue;
+    if (rel === 'CLAUDE.md') {
+      out.push(rel);
+      continue;
+    }
+    const text = await readFile(path.join(root, rel), 'utf8').catch(() => '');
+    if (text.includes(PLACEHOLDER)) out.push(rel);
+  }
+  return out.sort((a, b) => (a === 'CLAUDE.md' ? -1 : b === 'CLAUDE.md' ? 1 : a.localeCompare(b)));
+}
+
 export interface ApplyReport {
   ok: boolean;
   steps: ApplyStep[];
@@ -59,6 +77,8 @@ export interface ApplyReport {
   ignoredFiles?: string[];
   /** Những gì đã đổi trên đĩa, để hiện cây file sau khi áp dụng */
   files?: AppliedFile[];
+  /** File vừa tạo từ khung mẫu, cần đọc code repo để điền nội dung thật (CLAUDE.md, docs còn "(điền)") */
+  fillable?: string[];
   error?: string;
   /** Bước bị lỗi (để báo) */
   failedAt?: string;
@@ -316,7 +336,8 @@ export async function applyItems(root: string, items: ScanItem[], options: Apply
         steps.push({ label: `${ignored.length} file bị .gitignore bỏ qua nên chưa commit: ${ignored.join(', ')}`, ok: false });
       }
     }
-    return { ok: true, steps, branch: newBranch ?? origBranch, sideFiles, stashed, ignoredFiles, files: filesOf(journal) };
+    const fillable = await fillableOf(root, journal.created, sideFiles);
+    return { ok: true, steps, branch: newBranch ?? origBranch, sideFiles, stashed, ignoredFiles, files: filesOf(journal), fillable };
   } catch (err) {
     if (err instanceof DirtyError) throw err;
     // Hoàn tác: repo về nguyên trạng, xoá nhánh vừa tạo, trả lại phần đã stash

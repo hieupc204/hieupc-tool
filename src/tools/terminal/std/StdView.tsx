@@ -11,6 +11,8 @@ import {
   type LibTemplate,
   NOTE,
   ORDER,
+  type OverviewStatus,
+  type RepoOverview,
   type Preview,
   type ScanItem,
   type ScanResult,
@@ -33,6 +35,8 @@ interface Props {
   onClose: () => void;
   /** Mở tab terminal ở repo và chạy claude với lời nhắc */
   onAskClaude: (repo: string, prompt: string) => void;
+  /** Mở tab terminal ở repo, chạy claude được tự sửa file (không đóng cửa sổ này) */
+  onFillClaude?: (repo: string, prompt: string) => void;
   /** Kết quả quét mới: cập nhật điểm cạnh tên repo ở sidebar */
   onResults: (repos: ScanResult[]) => void;
   /** Chuyển terminal sang repo và mở bảng Cây thư mục */
@@ -99,13 +103,95 @@ const counts = (r: ScanResult) => {
   return c;
 };
 
+const FILL_KEY = 'web-tool.std.fill-with-claude';
+const VIEW_KEY = 'web-tool.std.repo-view';
+
+/** Nhãn trạng thái ở cột phải của Tổng quan; ok và text không có nhãn */
+const OV_LABEL: Partial<Record<OverviewStatus, string>> = {
+  missing: 'Thiếu',
+  warn: 'Chưa đạt',
+  blank: 'Còn trống',
+  move: 'Sai chỗ',
+  absent: 'Repo không có',
+  extra: 'Ngoài mẫu',
+};
+
+/** Cây tổng quan của repo thật: lớp vibe + mã nguồn, đặt cạnh cấu trúc chuẩn của mẫu */
+function OverviewPane({ r, onOpenFile }: { r: ScanResult; onOpenFile: (f: string) => void }) {
+  const [ov, setOv] = useState<RepoOverview | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setErr(null);
+    stdApi
+      .overview(r.repo)
+      .then((o) => alive && setOv(o))
+      .catch((e: Error) => alive && setErr(e.message));
+    return () => {
+      alive = false;
+    };
+    // r đổi (quét lại, vừa áp dụng) thì đọc lại
+  }, [r]);
+  if (err) return <div className="sr-err">{err}</div>;
+  if (!ov) return <div className="sr-loading">Đang đọc repo…</div>;
+  const need = ov.vibe.filter((x) => x.status !== 'ok' && x.status !== 'absent').length;
+  const rows = (list: RepoOverview['vibe'], vibe: boolean) =>
+    list.map((x, i) => {
+      const label = OV_LABEL[x.status];
+      const Tag = x.file ? 'button' : 'div';
+      return (
+        <Tag
+          key={`${vibe ? 'v' : 's'}${i}`}
+          className={`sr-tr sr-ov d${Math.min(x.depth, 3)}${vibe ? ' v' : ''} os-${x.status}${x.file ? ' click' : ''}`}
+          title={x.file ? `Mở ${x.file}` : undefined}
+          onClick={x.file ? () => onOpenFile(x.file!) : undefined}
+        >
+          <span className="sr-tn">
+            {x.status !== 'text' && <i className={x.dir ? 'fo' : 'fi'} />}
+            {x.name}
+          </span>
+          <small>{x.note}</small>
+          {label ? <em className="sr-os">{label}</em> : x.status === 'ok' && vibe ? <em className="sr-os">✓</em> : <span />}
+        </Tag>
+      );
+    });
+  return (
+    <div className="sr-tree">
+      <div className="sr-grp">
+        <span className="sr-gt v">Lớp vibe</span>
+        {need ? `${need} mục cần xử lý` : 'đủ theo mẫu'}
+      </div>
+      {rows(ov.vibe, true)}
+      <div className="sr-grp">
+        <span className="sr-gt s">Mã nguồn</span>so với cấu trúc chuẩn của {ov.templateName} · mờ là repo không có, chỉ để tham khảo
+      </div>
+      {rows(ov.src, false)}
+    </div>
+  );
+}
+
+/** Lời nhắc cho Claude điền các file vừa tạo từ khung mẫu bằng thông tin thật của repo */
+function fillPrompt(files: string[]): string {
+  return [
+    `Repo này vừa được chuẩn hoá cấu trúc vibe code. Các file sau mới tạo từ khung mẫu chung, chưa đúng với repo: ${files.join(', ')}.`,
+    'Đọc code thật của repo (package.json hoặc file build tương đương, cấu trúc thư mục, code chính) rồi viết lại nội dung các file đó cho đúng repo này, thay hết các chỗ (điền).',
+    files.includes('CLAUDE.md')
+      ? 'Với CLAUDE.md: sửa lệnh chạy dev, build, test, lint theo script thật; mục Cấu trúc chỉ ghi thư mục có thật; quy tắc nào không khớp với code thì sửa hoặc bỏ.'
+      : '',
+    'Chỉ sửa các file trên, không sửa code. Chỗ nào không suy ra được từ code thì ghi câu hỏi vào docs/09_OPEN_QUESTIONS.md, không bịa.',
+    'Không commit. Xong thì liệt kê ngắn từng file đã điền gì.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
 /** Lời nhắc cho Claude viết docs từ code (mục Cần bạn) */
 function askPrompt(items: ScanItem[]): string {
   const files = items.map((i) => i.path).join(', ');
   return `Đọc code của repo này rồi viết hoặc hoàn thiện ${files}. Chỉ sửa các file đó, giữ phần đang đúng, ghi chỗ chưa chắc vào docs/09_OPEN_QUESTIONS.md.`;
 }
 
-export function StdView({ home, activePath, initialRepo, initialTab = 'chk', onClose, onAskClaude, onResults, onOpenRepo }: Props) {
+export function StdView({ home, activePath, initialRepo, initialTab = 'chk', onClose, onAskClaude, onFillClaude, onResults, onOpenRepo }: Props) {
   const [tab, setTab] = useState<StdTab>(initialTab);
   const [results, setResults] = useState<ScanResult[] | null>(null);
   const [templates, setTemplates] = useState<LibTemplate[]>([]);
@@ -134,11 +220,7 @@ export function StdView({ home, activePath, initialRepo, initialTab = 'chk', onC
 
   const merge = useCallback(
     (list: ScanResult[]) => {
-      setResults((prev) => {
-        const next = prev ? prev.map((r) => list.find((x) => x.repo === r.repo) ?? r) : list;
-        onResults(next);
-        return next;
-      });
+      setResults((prev) => (prev ? prev.map((r) => list.find((x) => x.repo === r.repo) ?? r) : list));
       // Mục chọn sẵn theo kết quả quét mới
       setSel((prev) => {
         const next = { ...prev };
@@ -146,8 +228,12 @@ export function StdView({ home, activePath, initialRepo, initialTab = 'chk', onC
         return next;
       });
     },
-    [onResults],
+    [],
   );
+  // Báo điểm mới lên sidebar sau khi render, không gọi setState của component cha giữa lúc render
+  useEffect(() => {
+    if (results) onResults(results);
+  }, [results, onResults]);
 
   const reloadTemplates = useCallback(async () => {
     const t = await stdApi.templates();
@@ -381,6 +467,7 @@ export function StdView({ home, activePath, initialRepo, initialTab = 'chk', onC
                 setSel={(s) => setSel((prev) => ({ ...prev, [cur]: s }))}
                 onResult={(r) => merge([r])}
                 onToast={setToast}
+                onFill={onFillClaude && ((files) => onFillClaude(cur, fillPrompt(files)))}
                 onOpenRepo={
                   onOpenRepo &&
                   (() => {
@@ -456,6 +543,8 @@ interface DetailProps {
   onOpenFile: (file: string) => void;
   onToast: (t: { ok: boolean; text: string }) => void;
   onOpenRepo?: () => void;
+  /** Chạy Claude điền các file vừa tạo */
+  onFill?: (files: string[]) => void;
   topError: string | null;
 }
 
@@ -465,7 +554,37 @@ function RepoDetail(p: DetailProps) {
   const [commit, setCommit] = useState(true);
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState<string[] | null>(null);
-  const [done, setDone] = useState<{ report: ApplyReport; before: number } | null>(null);
+  const [done, setDone] = useState<{ report: ApplyReport; before: number; filling: string[] } | null>(null);
+  const [view, setView] = useState<'list' | 'overview'>(() => {
+    try {
+      return localStorage.getItem(VIEW_KEY) === 'overview' ? 'overview' : 'list';
+    } catch {
+      return 'list';
+    }
+  });
+  const changeView = (v: 'list' | 'overview') => {
+    setView(v);
+    try {
+      localStorage.setItem(VIEW_KEY, v);
+    } catch {
+      // Chỉ là ghi nhớ tiện lợi
+    }
+  };
+  const [fill, setFill] = useState(() => {
+    try {
+      return localStorage.getItem(FILL_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const toggleFill = (v: boolean) => {
+    setFill(v);
+    try {
+      localStorage.setItem(FILL_KEY, v ? '1' : '0');
+    } catch {
+      // Chỉ là ghi nhớ tiện lợi
+    }
+  };
   const [err, setErr] = useState<string | null>(null);
 
   const cnt = (k: 'all' | ItemType) => r.items.filter((x) => k === 'all' || x.type === k).length;
@@ -483,12 +602,14 @@ function RepoDetail(p: DetailProps) {
       const res = await stdApi.apply({ repo: r.repo, itemIds: chosen.map((i) => i.id), branch, commit, stash });
       setDirty(null);
       if (res.report.ok) {
-        setDone({ report: res.report, before: res.before });
+        const filling = fill && p.onFill ? (res.report.fillable ?? []) : [];
+        if (filling.length) p.onFill!(filling);
+        setDone({ report: res.report, before: res.before, filling });
         p.setPick(null);
         const n = res.report.files?.length ?? chosen.length;
         p.onToast({
           ok: true,
-          text: `Đã áp dụng vào ${r.name}: ${n} file thay đổi${res.report.branch && r.isGit ? ` · nhánh ${res.report.branch}` : ''}. Điểm ${res.before} → ${res.result.score}/10`,
+          text: `Đã áp dụng vào ${r.name}: ${n} file thay đổi${res.report.branch && r.isGit ? ` · nhánh ${res.report.branch}` : ''}. Điểm ${res.before} → ${res.result.score}/10${filling.length ? `. Claude đang điền ${filling.length} file từ code ở tab terminal mới` : ''}`,
         });
       } else {
         const msg = res.report.error ?? 'Không áp dụng được';
@@ -554,7 +675,15 @@ function RepoDetail(p: DetailProps) {
         ) : (
           <>
             <div className="sr-fl">
-              {(['all', 'fix', 'move', 'add', 'extra', 'ok'] as const).map((k) =>
+              <div className="tkseg sr-rv">
+                <button className={view === 'list' ? 'on' : ''} onClick={() => changeView('list')}>
+                  Danh sách
+                </button>
+                <button className={view === 'overview' ? 'on' : ''} onClick={() => changeView('overview')}>
+                  Tổng quan
+                </button>
+              </div>
+              {view === 'list' && (['all', 'fix', 'move', 'add', 'extra', 'ok'] as const).map((k) =>
                 cnt(k) || k === 'all' ? (
                   <button key={k} className={`chip${p.filter === k ? ' on' : ''}`} onClick={() => p.setFilter(k)}>
                     {k === 'all' ? 'Tất cả' : NOTE[k]} <span>{cnt(k)}</span>
@@ -562,54 +691,60 @@ function RepoDetail(p: DetailProps) {
                 ) : null,
               )}
             </div>
-            <div className="sr-items sr-scroll">
-              {list.map((x) => (
-                <div
-                  key={x.id}
-                  className={`sr-it si-${x.type}${p.pick === x.id ? ' on' : ''}`}
-                  onClick={() => {
-                    p.setPick(x.id);
-                    setDone(null);
-                  }}
-                >
-                  {selectable(x) ? (
-                    <input
-                      type="checkbox"
-                      className="sr-cb"
-                      checked={p.sel.has(x.id)}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={(e) => {
-                        const next = new Set(p.sel);
-                        if (e.target.checked) next.add(x.id);
-                        else next.delete(x.id);
-                        p.setSel(next);
-                      }}
-                    />
-                  ) : (
-                    <span className="sr-cb0" />
-                  )}
-                  <span className="sr-ic">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      {ICON[x.type]}
-                    </svg>
-                  </span>
-                  <div className="sr-itt">
-                    <code>
-                      {x.path}
-                      {x.to && (
-                        <>
-                          {' '}
-                          <i>→</i> {x.to}
-                        </>
-                      )}
-                    </code>
-                    {x.reason && <small>{x.reason}</small>}
+            {view === 'overview' ? (
+              <div className="sr-items sr-scroll">
+                <OverviewPane r={r} onOpenFile={p.onOpenFile} />
+              </div>
+            ) : (
+              <div className="sr-items sr-scroll">
+                {list.map((x) => (
+                  <div
+                    key={x.id}
+                    className={`sr-it si-${x.type}${p.pick === x.id ? ' on' : ''}`}
+                    onClick={() => {
+                      p.setPick(x.id);
+                      setDone(null);
+                    }}
+                  >
+                    {selectable(x) ? (
+                      <input
+                        type="checkbox"
+                        className="sr-cb"
+                        checked={p.sel.has(x.id)}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => {
+                          const next = new Set(p.sel);
+                          if (e.target.checked) next.add(x.id);
+                          else next.delete(x.id);
+                          p.setSel(next);
+                        }}
+                      />
+                    ) : (
+                      <span className="sr-cb0" />
+                    )}
+                    <span className="sr-ic">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        {ICON[x.type]}
+                      </svg>
+                    </span>
+                    <div className="sr-itt">
+                      <code>
+                        {x.path}
+                        {x.to && (
+                          <>
+                            {' '}
+                            <i>→</i> {x.to}
+                          </>
+                        )}
+                      </code>
+                      {x.reason && <small>{x.reason}</small>}
+                    </div>
+                    <span className="sr-act">{x.manual ? <em className="k-you">Cần bạn</em> : x.split ? 'Tách sang docs' : ACT[x.type]}</span>
                   </div>
-                  <span className="sr-act">{x.manual ? <em className="k-you">Cần bạn</em> : x.split ? 'Tách sang docs' : ACT[x.type]}</span>
-                </div>
-              ))}
-              {!list.length && <div className="sr-empty">Không có mục nào.</div>}
-            </div>
+                ))}
+                {!list.length && <div className="sr-empty">Không có mục nào.</div>}
+              </div>
+            )}
           </>
         )}
       </section>
@@ -695,6 +830,14 @@ function RepoDetail(p: DetailProps) {
             ) : (
               <div className="sr-warn">Thư mục không phải git: file được ghi thẳng, không có nhánh và không hoàn tác được.</div>
             )}
+            {p.onFill && sum.add > 0 && (
+              <label className="sr-opt">
+                <input type="checkbox" checked={fill} onChange={(e) => toggleFill(e.target.checked)} /> Để Claude đọc code rồi điền nội dung file mới theo repo
+                <small className="sr-n" style={{ display: 'block', margin: '0 0 0 22px' }}>
+                  Mở tab terminal chạy claude, tốn token, khoảng 1–3 phút. Chỉ sửa file vừa tạo, không commit.
+                </small>
+              </label>
+            )}
             <button className="sr-pri" disabled={!chosen.length || busy} onClick={() => void apply()}>
               {busy ? 'Đang áp dụng…' : `Áp dụng ${chosen.length} thay đổi`}
             </button>
@@ -744,12 +887,12 @@ function AppliedTree({ files, onOpenFile }: { files: AppliedFile[]; onOpenFile: 
       <div key={n.path}>
         {n.file ? (
           <button
-            className={`sr-tr-f sk-${n.file.kind}`}
+            className={`sr-at-f sk-${n.file.kind}`}
             style={{ paddingLeft: 8 + depth * 14 }}
             title={n.file.from ? `${n.file.from} → ${n.file.path}` : `Mở ${n.file.path}`}
             onClick={() => onOpenFile(n.file!.path)}
           >
-            <span className="sr-tr-n">{n.name}</span>
+            <span className="sr-at-n">{n.name}</span>
             {n.file.from && <small>từ {n.file.from}</small>}
             <em>{KIND_LABEL[n.file.kind]}</em>
           </button>
@@ -757,7 +900,7 @@ function AppliedTree({ files, onOpenFile }: { files: AppliedFile[]; onOpenFile: 
         {n.children.length > 0 && (
           <>
             {!n.file && (
-              <div className="sr-tr-d" style={{ paddingLeft: 8 + depth * 14 }}>
+              <div className="sr-at-d" style={{ paddingLeft: 8 + depth * 14 }}>
                 {n.name}/
               </div>
             )}
@@ -766,7 +909,7 @@ function AppliedTree({ files, onOpenFile }: { files: AppliedFile[]; onOpenFile: 
         )}
       </div>
     ));
-  return <div className="sr-tr">{render(appliedTree(files), 0)}</div>;
+  return <div className="sr-at">{render(appliedTree(files), 0)}</div>;
 }
 
 function Done({
@@ -779,7 +922,7 @@ function Done({
 }: {
   r: ScanResult;
   home: string;
-  done: { report: ApplyReport; before: number };
+  done: { report: ApplyReport; before: number; filling: string[] };
   onAsk: (items: ScanItem[]) => void;
   onOpenFile: (f: string) => void;
   onOpenRepo?: () => void;
@@ -802,9 +945,27 @@ function Done({
           </li>
         ))}
       </ol>
+      {done.filling.length > 0 && (
+        <div className="sr-fill">
+          <b>Claude đang điền {done.filling.length} file từ code của repo</b>
+          <p>
+            Ở tab terminal mới mở phía sau cửa sổ này. Nội dung điền xong chưa commit: xem ở bảng Cây thư mục (file tô vàng) rồi tự commit khi ổn.
+          </p>
+          <div>
+            {done.filling.map((f) => (
+              <code key={f}>{f}</code>
+            ))}
+          </div>
+          {onOpenRepo && (
+            <button className="sr-pri sm" onClick={onOpenRepo}>
+              Xem terminal và Cây thư mục
+            </button>
+          )}
+        </div>
+      )}
       {report.files && report.files.length > 0 && (
-        <div className="sr-tr-box">
-          <div className="sr-tr-h">
+        <div className="sr-at-box">
+          <div className="sr-at-h">
             <b>File đã thay đổi ({report.files.length})</b>
             <small>
               trong <code>{shortPath(r.repo, home)}</code>
@@ -820,7 +981,7 @@ function Done({
           <small className="sr-n" style={{ margin: '6px 0 0' }}>
             Bấm tên file để xem nội dung.
           </small>
-          {onOpenRepo && (
+          {onOpenRepo && !done.filling.length && (
             <button className="sr-pri sm" onClick={onOpenRepo}>
               Mở repo ở bảng Cây thư mục
             </button>

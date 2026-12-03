@@ -571,6 +571,9 @@ async function docsRules(ctx: ScanCtx, add: Adder): Promise<void> {
     const issues: string[] = [];
     const todos = (text.match(/\bTODO\b/g) ?? []).length;
     if (todos) issues.push(`Còn ${todos} chỗ TODO`);
+    // Khung mẫu chưa điền: có heading nên đủ dòng, nhưng chưa có nội dung thật
+    const blanks = text.split('(điền)').length - 1;
+    if (blanks) issues.push(`Còn ${blanks} chỗ (điền) chưa viết`);
     const nonEmpty = text.split('\n').filter((l) => l.trim()).length;
     if (nonEmpty < 5) issues.push('Gần như rỗng');
     if (code === '02' && pkg) {

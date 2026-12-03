@@ -433,6 +433,12 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
     setPanelCollapsed(false);
   };
 
+  // Chuẩn hoá repo › điền file mới từ code: claude được tự sửa file (chỉ sửa, không chạy lệnh tuỳ ý)
+  const fillWithClaude = (repo: string, prompt: string) => {
+    const name = repos.find((r) => r.path === repo)?.name ?? repo.split('/').pop() ?? repo;
+    addSession({ title: `${name} · điền docs`, cwd: repo, startCommand: `claude --permission-mode acceptEdits '${prompt.replace(/'/g, `'\\''`)}'` });
+  };
+
   // Log phiên › Mở lại trong terminal: tab mới ở thư mục của phiên, chạy claude --resume
   const resumeSession = (s: LogSessionSummary) => {
     setLogOpen(false);
@@ -789,6 +795,7 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
           onAskClaude={askClaude}
           onResults={applyStdResults}
           onOpenRepo={openRepoTree}
+          onFillClaude={fillWithClaude}
         />
       )}
       {logOpen && (

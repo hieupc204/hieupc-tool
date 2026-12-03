@@ -161,23 +161,48 @@
 /* Tên repo dài (không có tiền tố chung) không tràn sang badge x/10: cắt bằng … (tooltip có tên đầy đủ) */
 .repo .suf{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
 /* Sau khi áp dụng: cây file đã đổi + thông báo nổi */
-.sr-tr-box{margin-top:14px;text-align:left;border:1px solid var(--line);border-radius:10px;background:#16151a;padding:10px 10px 12px}
-.sr-tr-h{display:grid;gap:2px;margin-bottom:8px}
-.sr-tr-h b{font-size:13px}
-.sr-tr-h small{font-size:11.5px;color:var(--mute)}
-.sr-tr-h code{font:11.5px "JetBrains Mono";color:#d9d3ff}
-.sr-tr{max-height:280px;overflow:auto;font:12px/1.5 "JetBrains Mono"}
-.sr-tr-d{color:var(--mute);padding:2px 6px}
-.sr-tr-f{display:flex;align-items:baseline;gap:8px;width:100%;background:none;border:0;border-radius:5px;padding:2px 6px;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
-.sr-tr-f:hover{background:#26242d}
-.sr-tr-n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sr-tr-f small{color:var(--dim);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sr-tr-f em{margin-left:auto;font:600 10.5px Inter;font-style:normal;padding:1px 6px;border-radius:4px;flex:none}
-.sr-tr-f.sk-add .sr-tr-n{color:#7ee59a}.sr-tr-f.sk-add em{color:#7ee59a;background:#16341f}
-.sr-tr-f.sk-mod .sr-tr-n{color:#f0c04f}.sr-tr-f.sk-mod em{color:#f0c04f;background:#2c2414}
-.sr-tr-f.sk-move .sr-tr-n{color:#8fb8ff}.sr-tr-f.sk-move em{color:#8fb8ff;background:#17233d}
+.sr-at-box{margin-top:14px;text-align:left;border:1px solid var(--line);border-radius:10px;background:#16151a;padding:10px 10px 12px}
+.sr-at-h{display:grid;gap:2px;margin-bottom:8px}
+.sr-at-h b{font-size:13px}
+.sr-at-h small{font-size:11.5px;color:var(--mute)}
+.sr-at-h code{font:11.5px "JetBrains Mono";color:#d9d3ff}
+.sr-at{max-height:280px;overflow:auto;font:12px/1.5 "JetBrains Mono"}
+.sr-at-d{color:var(--mute);padding:2px 6px}
+.sr-at-f{display:flex;align-items:baseline;gap:8px;width:100%;background:none;border:0;border-radius:5px;padding:2px 6px;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.sr-at-f:hover{background:#26242d}
+.sr-at-n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sr-at-f small{color:var(--dim);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sr-at-f em{margin-left:auto;font:600 10.5px Inter;font-style:normal;padding:1px 6px;border-radius:4px;flex:none}
+.sr-at-f.sk-add .sr-at-n{color:#7ee59a}.sr-at-f.sk-add em{color:#7ee59a;background:#16341f}
+.sr-at-f.sk-mod .sr-at-n{color:#f0c04f}.sr-at-f.sk-mod em{color:#f0c04f;background:#2c2414}
+.sr-at-f.sk-move .sr-at-n{color:#8fb8ff}.sr-at-f.sk-move em{color:#8fb8ff;background:#17233d}
 .sr-toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:1000;display:flex;gap:10px;align-items:center;max-width:min(640px,90vw);padding:11px 16px;border-radius:10px;font-size:13px;line-height:1.45;box-shadow:0 10px 30px #0008;cursor:pointer;animation:sr-toast-in .2s ease-out}
 .sr-toast>span{font-weight:700}
 .sr-toast.ok{background:#16341f;color:#c9f5d4;border:1px solid #2f6b40}
 .sr-toast.bad{background:#3a1a1d;color:#ffd0d3;border:1px solid #7a3439}
 @keyframes sr-toast-in{from{opacity:0;transform:translate(-50%,8px)}}
+.sr-fill{margin-top:14px;text-align:left;border:1px solid #4a3f8a;border-radius:10px;background:#1f1b33;padding:10px 12px 12px}
+.sr-fill b{font-size:13px;color:#d9d3ff}
+.sr-fill p{font-size:12px;color:var(--mute);line-height:1.5;margin:4px 0 8px}
+.sr-fill div{display:flex;flex-wrap:wrap;gap:4px 8px}
+.sr-fill code{font:11.5px "JetBrains Mono";color:#d9d3ff}
+/* Kiểm tra repo › Tổng quan */
+.sr-rv{margin-right:6px}
+.sr-rv button{padding:3px 10px !important;font-size:12px !important}
+.sr-tr.sr-ov{grid-template-columns:minmax(0,290px) minmax(0,1fr) auto;width:100%;background:none;border:0;border-bottom:1px dashed #26242d;color:inherit;font:inherit;text-align:left;padding:0 4px}
+.sr-tr.sr-ov.click{cursor:pointer}
+.sr-tr.sr-ov.click:hover{background:#26242d}
+.sr-ov .sr-os{font:600 10.5px Inter;font-style:normal;padding:1px 7px;border-radius:4px;white-space:nowrap}
+.sr-ov.os-ok .sr-os{color:var(--ok)}
+.sr-ov.os-missing .sr-os{color:#7ee59a;background:#16341f}
+.sr-ov.os-missing .sr-tn{color:var(--mute);text-decoration:underline dashed #7ee59a80}
+.sr-ov.os-warn .sr-os{color:#f0c04f;background:#2c2414}
+.sr-ov.os-blank .sr-os{color:#ff9aa0;background:#3a1a1d}
+.sr-ov.os-blank small,.sr-ov.os-warn small{color:#e8c98a}
+.sr-ov.os-move .sr-os{color:#8fb8ff;background:#17233d}
+.sr-ov.os-absent{opacity:.45}
+.sr-ov.os-absent .sr-os{color:var(--dim)}
+.sr-ov.os-extra .sr-os{color:var(--mute);background:#2a2832}
+.sr-ov.os-extra .sr-tn{color:#cfccd8}
+.sr-ov.os-text .sr-tn{color:var(--mute);font-style:italic}
+.sr-ov .sr-tn{min-width:0;overflow:hidden;text-overflow:ellipsis}

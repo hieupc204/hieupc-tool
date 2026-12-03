@@ -1,8 +1,10 @@
 // Gọi API Chuẩn hoá repo (server/std/router.ts). Kiểu dữ liệu lấy thẳng từ server (chỉ import type)
 import type { AppliedFile, ApplyReport, Preview } from '../../../../server/std/apply.ts';
+import type { OverviewRow, OverviewStatus, RepoOverview } from '../../../../server/std/overview.ts';
 import type { ItemType, ScanItem, ScanResult } from '../../../../server/std/scan.ts';
 import type { SrcNode, Template } from '../../../../server/std/templates.ts';
 
+export type { OverviewRow, OverviewStatus, RepoOverview };
 export type { AppliedFile, ApplyReport, ItemType, Preview, ScanItem, ScanResult, SrcNode, Template };
 
 export type LibTemplate = Template & { used: number };
@@ -44,6 +46,7 @@ export type BulkEvent =
 export const stdApi = {
   repos: () => request<{ repos: ScanResult[]; needFix: number }>('/api/std/repos'),
   scan: (repos?: string[]) => request<{ repos: ScanResult[] }>('/api/std/scan', { method: 'POST', body: { repos } }),
+  overview: (repo: string) => request<RepoOverview>(`/api/std/overview?repo=${encodeURIComponent(repo)}`),
   preview: (repo: string, item: string) => request<Preview>(`/api/std/preview?repo=${encodeURIComponent(repo)}&item=${encodeURIComponent(item)}`),
   apply: (body: { repo: string; itemIds: string[]; branch: boolean; commit: boolean; stash?: boolean }) =>
     request<{ report: ApplyReport; before: number; result: ScanResult }>('/api/std/apply', { method: 'POST', body }),
