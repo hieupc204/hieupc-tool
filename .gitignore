@@ -4,3 +4,7 @@ dist
 *.log
 data
 .env
+
+# Claude Code (file cá nhân)
+CLAUDE.local.md
+.claude/settings.local.json
