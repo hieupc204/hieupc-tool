@@ -1,0 +1,103 @@
+{
+  "id": "next",
+  "name": "Next.js (App Router)",
+  "cat": "fe",
+  "lang": "TypeScript",
+  "ver": "Next 15",
+  "ab": "N",
+  "color": "#e4e2ea",
+  "detect": {
+    "files": [
+      "package.json"
+    ],
+    "deps": [
+      "next"
+    ]
+  },
+  "detectLabel": "package.json có next",
+  "cmd": {
+    "dev": "npm run dev",
+    "build": "npm run build",
+    "test": "npx vitest run",
+    "lint": "npm run lint"
+  },
+  "rules": [
+    "Mặc định Server Component, chỉ thêm \"use client\" khi cần state hoặc event",
+    "Gọi DB và secret chỉ trong server/ hoặc route handler",
+    "Không import server/ vào component client"
+  ],
+  "protect": [
+    ".next/",
+    ".env"
+  ],
+  "docs": [
+    "00",
+    "01",
+    "02",
+    "03",
+    "04",
+    "09"
+  ],
+  "agents": [
+    "fe-dev",
+    "reviewer",
+    "tester"
+  ],
+  "src": [
+    {
+      "depth": 0,
+      "path": "app/",
+      "note": "Route theo thư mục"
+    },
+    {
+      "depth": 1,
+      "path": "(marketing)/",
+      "note": "Nhóm route không ảnh hưởng URL"
+    },
+    {
+      "depth": 1,
+      "path": "dashboard/",
+      "note": "page.tsx, layout.tsx, loading.tsx"
+    },
+    {
+      "depth": 1,
+      "path": "api/",
+      "note": "Route handler"
+    },
+    {
+      "depth": 0,
+      "path": "components/",
+      "note": "UI dùng chung"
+    },
+    {
+      "depth": 0,
+      "path": "features/",
+      "note": "Logic theo chức năng"
+    },
+    {
+      "depth": 0,
+      "path": "server/",
+      "note": "Truy cập DB, action, chỉ chạy server"
+    },
+    {
+      "depth": 0,
+      "path": "lib/",
+      "note": "Tiện ích"
+    },
+    {
+      "depth": 0,
+      "path": "public/",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": "middleware.ts",
+      "note": "Auth, redirect"
+    },
+    {
+      "depth": 0,
+      "path": "next.config.ts",
+      "note": ""
+    }
+  ]
+}

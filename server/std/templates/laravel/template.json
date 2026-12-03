@@ -1,0 +1,96 @@
+{
+  "id": "laravel",
+  "name": "PHP Laravel",
+  "cat": "be",
+  "lang": "PHP",
+  "ver": "Laravel 11",
+  "ab": "La",
+  "color": "#f05340",
+  "detect": {
+    "files": [
+      "artisan",
+      "composer.json"
+    ]
+  },
+  "detectLabel": "artisan + composer.json",
+  "cmd": {
+    "dev": "php artisan serve",
+    "build": "—",
+    "test": "php artisan test",
+    "lint": "./vendor/bin/pint --test"
+  },
+  "rules": [
+    "Validate bằng FormRequest",
+    "Nghiệp vụ trong app/Services, controller mỏng",
+    "Dùng Eloquent resource để trả JSON"
+  ],
+  "protect": [
+    "vendor/",
+    ".env"
+  ],
+  "docs": [
+    "00",
+    "01",
+    "02",
+    "03",
+    "05",
+    "09"
+  ],
+  "agents": [
+    "be-dev",
+    "reviewer",
+    "tester"
+  ],
+  "src": [
+    {
+      "depth": 0,
+      "path": "app/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "Http/Controllers/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "Http/Requests/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "Models/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "Services/",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": "routes/",
+      "note": "web.php, api.php"
+    },
+    {
+      "depth": 0,
+      "path": "database/migrations/",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": "resources/views/",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": "tests/Feature/",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": "composer.json",
+      "note": ""
+    }
+  ]
+}

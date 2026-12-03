@@ -1,0 +1,85 @@
+{
+  "id": "flutter",
+  "name": "Flutter",
+  "cat": "mb",
+  "lang": "Dart",
+  "ver": "Flutter 3.27",
+  "ab": "Fl",
+  "color": "#47c5fb",
+  "detect": {
+    "files": [
+      "pubspec.yaml"
+    ]
+  },
+  "detectLabel": "pubspec.yaml",
+  "cmd": {
+    "dev": "flutter run",
+    "build": "flutter build apk",
+    "test": "flutter test",
+    "lint": "flutter analyze"
+  },
+  "rules": [
+    "Feature-first: data / domain / presentation",
+    "State quản lý bằng Riverpod",
+    "Không gọi API trong widget"
+  ],
+  "protect": [
+    "build/",
+    ".env"
+  ],
+  "docs": [
+    "00",
+    "01",
+    "02",
+    "03",
+    "04",
+    "09"
+  ],
+  "agents": [
+    "fe-dev",
+    "reviewer",
+    "tester"
+  ],
+  "src": [
+    {
+      "depth": 0,
+      "path": "lib/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "main.dart",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "core/",
+      "note": "theme, router, network"
+    },
+    {
+      "depth": 1,
+      "path": "features/",
+      "note": ""
+    },
+    {
+      "depth": 2,
+      "path": "<feature>/",
+      "note": "data/, domain/, presentation/"
+    },
+    {
+      "depth": 1,
+      "path": "shared/",
+      "note": "widget dùng chung"
+    },
+    {
+      "depth": 0,
+      "path": "test/",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": "pubspec.yaml",
+      "note": ""
+    }
+  ]
+}

@@ -14,12 +14,16 @@ export interface ChangedFile {
 
 export interface Review {
   root: string;
+  /** Thư mục shell đang đứng (có thể là thư mục con của repo) */
+  dir?: string;
   /** null khi không đứng trên nhánh nào (detached HEAD) */
   branch: string | null;
   base: string;
   /** Tối đa 500 file đầu */
   files: ChangedFile[];
   total: number;
+  /** Số commit đi trước / sau origin; null khi nhánh chưa có upstream */
+  upstream?: { ahead: number; behind: number } | null;
 }
 
 /** root = null: terminal không đứng trong repo git */
@@ -30,15 +34,47 @@ export interface ReviewTarget {
   path?: string;
 }
 
+export interface TreeEntry {
+  name: string;
+  /** Tương đối so với gốc repo, dùng dấu / */
+  path: string;
+  isDir: boolean;
+  /** Bị .gitignore bỏ qua */
+  ignored: boolean;
+}
+
+export type FileContent = { kind: 'text' | 'note'; text: string };
+
+export interface Branch {
+  name: string;
+  remote: boolean;
+  worktree: string | null;
+  date: number;
+}
+
+export type SwitchMode = 'local' | 'remote' | 'create';
+
 export const reviewApi = {
+  branches: (root: string) =>
+    request<{ current: string | null; branches: Branch[] }>(`/api/review/branches?${new URLSearchParams({ root })}`),
+  switchBranch: (root: string, branch: string, mode: SwitchMode) =>
+    request<{ ok: true }>('/api/review/switch', { method: 'POST', body: JSON.stringify({ root, branch, mode }) }),
+  tree: (root: string, dir: string) =>
+    request<{ entries: TreeEntry[]; total: number }>(`/api/review/tree?${new URLSearchParams({ root, dir })}`),
+  content: (root: string, file: string) =>
+    request<FileContent>(`/api/review/content?${new URLSearchParams({ root, file })}`),
+  /** Nội dung file ở commit gốc của diff (HEAD) */
+  baseContent: (root: string, file: string, oldPath?: string) =>
+    request<FileContent>(`/api/review/content?${new URLSearchParams({ root, file, rev: 'base', ...(oldPath && { oldPath }) })}`),
   list: (target: ReviewTarget) => {
     const query = new URLSearchParams();
     if (target.sessionId) query.set('sessionId', target.sessionId);
     if (target.path) query.set('path', target.path);
     return request<ReviewResult>(`/api/review?${query}`);
   },
-  diff: (root: string, file: ChangedFile) => {
+  diff: (root: string, file: ChangedFile, context?: number) => {
     const query = new URLSearchParams({ root, file: file.path });
+    if (context != null) query.set('context', String(context));
     if (file.oldPath) query.set('oldPath', file.oldPath);
     return request<{ diff: string }>(`/api/review/file?${query}`);
   },

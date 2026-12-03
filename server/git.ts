@@ -25,6 +25,8 @@ export interface Worktree {
 
 export interface GitInfo {
   isGit: boolean;
+  /** Nhánh đang đứng của thư mục chính; null = detached hoặc không phải git */
+  branch: string | null;
   /** Các worktree phụ của repo. Chỉ liệt kê khi thư mục này là worktree chính. */
   worktrees: Worktree[];
 }
@@ -42,7 +44,7 @@ export async function getGitInfo(repoPath: string): Promise<GitInfo> {
   try {
     output = await git(repoPath, ['worktree', 'list', '--porcelain']);
   } catch {
-    return { isGit: false, worktrees: [] };
+    return { isGit: false, branch: null, worktrees: [] };
   }
 
   const entries = output
@@ -64,6 +66,7 @@ export async function getGitInfo(repoPath: string): Promise<GitInfo> {
   const isMain = entries.length > 0 && (await sameDir(entries[0].path, repoPath));
   return {
     isGit: true,
+    branch: isMain ? entries[0].branch : null,
     worktrees: isMain ? entries.slice(1).map(({ path: p, branch }) => ({ path: p, branch })) : [],
   };
 }
@@ -111,6 +114,73 @@ export async function removeWorktree(repoPath: string, worktreePath: string): Pr
   }
   try {
     await git(repoPath, ['worktree', 'remove', worktreePath]);
+  } catch (err) {
+    throw new Error(gitErrorMessage(err));
+  }
+}
+
+export interface Branch {
+  name: string;
+  /** Nhánh trên remote (origin/x) mà máy chưa có bản local */
+  remote: boolean;
+  /** Đang được mở ở một worktree khác nên không chuyển sang được */
+  worktree: string | null;
+  /** Thời điểm commit cuối, giây */
+  date: number;
+}
+
+/** Nhánh local và nhánh remote chưa có bản local, mới dùng gần đây xếp trước */
+export async function listBranches(root: string): Promise<{ current: string | null; branches: Branch[] }> {
+  const [refs, head] = await Promise.all([
+    git(root, [
+      'for-each-ref',
+      '--sort=-committerdate',
+      '--format=%(refname)%00%(committerdate:unix)%00%(worktreepath)%00%(symref)',
+      'refs/heads',
+      'refs/remotes',
+    ]),
+    git(root, ['symbolic-ref', '--short', '--quiet', 'HEAD']).catch(() => ''),
+  ]);
+  const current = head.trim() || null;
+  const local = new Set<string>();
+  const branches: Branch[] = [];
+  const remotes: Branch[] = [];
+  for (const line of refs.split('\n')) {
+    if (!line) continue;
+    const [ref, date, worktree, symref] = line.split('\0');
+    // origin/HEAD chỉ là con trỏ tới nhánh mặc định
+    if (symref) continue;
+    if (ref.startsWith('refs/heads/')) {
+      const name = ref.slice('refs/heads/'.length);
+      local.add(name);
+      const other = worktree && path.resolve(worktree) !== path.resolve(root) ? worktree : null;
+      branches.push({ name, remote: false, worktree: other, date: Number(date) });
+    } else {
+      remotes.push({ name: ref.slice('refs/remotes/'.length), remote: true, worktree: null, date: Number(date) });
+    }
+  }
+  // Remote đã có bản local cùng tên thì thôi không hiện
+  for (const r of remotes) if (!local.has(r.name.slice(r.name.indexOf('/') + 1))) branches.push(r);
+  return { current, branches };
+}
+
+/**
+ * Chuyển nhánh bằng git switch. Không dùng --force/--discard-changes: thay đổi chưa commit
+ * mà đụng nhau thì git từ chối, người dùng tự quyết (commit, stash…).
+ */
+export async function switchBranch(root: string, name: string, mode: 'local' | 'remote' | 'create'): Promise<void> {
+  if (!name || name.startsWith('-')) throw new Error('Tên nhánh không hợp lệ');
+  if (mode !== 'remote') {
+    try {
+      await git(root, ['check-ref-format', '--branch', name]);
+    } catch {
+      throw new Error(`Tên nhánh không hợp lệ: ${name}`);
+    }
+  }
+  const args =
+    mode === 'create' ? ['switch', '-c', name] : mode === 'remote' ? ['switch', '--track', name] : ['switch', name];
+  try {
+    await git(root, args);
   } catch (err) {
     throw new Error(gitErrorMessage(err));
   }

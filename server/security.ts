@@ -6,7 +6,7 @@ import type { NextFunction, Request, Response } from 'express';
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
-function isLoopback(urlLike: string | undefined): boolean {
+export function isLoopback(urlLike: string | undefined): boolean {
   try {
     return LOOPBACK_HOSTS.has(new URL(urlLike ?? '').hostname);
   } catch {
@@ -17,7 +17,7 @@ function isLoopback(urlLike: string | undefined): boolean {
 // Host chặn DNS rebinding; Origin do trình duyệt tự gắn nên trang lạ không giả được.
 // Không so khớp chính xác Host với Origin vì proxy của Vite lúc dev đổi Host thành
 // địa chỉ đích; hệ quả là mọi trang chạy trên localhost của máy này đều được tin.
-const isLoopbackHost = (req: IncomingMessage) => isLoopback(`http://${req.headers.host}`);
+export const isLoopbackHost = (req: IncomingMessage) => isLoopback(`http://${req.headers.host}`);
 const isLoopbackOrigin = (req: IncomingMessage) => isLoopback(req.headers.origin);
 
 /** Dùng cho WebSocket: trình duyệt luôn gửi Origin khi mở WebSocket. */

@@ -1,0 +1,43 @@
+{
+  "id": "min",
+  "name": "Tối thiểu (script, tool nhỏ)",
+  "cat": "ot",
+  "lang": "Bất kỳ",
+  "ver": "Chỉ lớp vibe",
+  "ab": "·",
+  "color": "#9a96a6",
+  "detect": {
+    "fallback": true
+  },
+  "detectLabel": "Không khớp mẫu nào",
+  "cmd": {
+    "dev": "—",
+    "build": "—",
+    "test": "—",
+    "lint": "—"
+  },
+  "rules": [
+    "Ghi rõ cách chạy script trong CLAUDE.md"
+  ],
+  "protect": [
+    ".env"
+  ],
+  "docs": [
+    "00",
+    "01",
+    "02",
+    "09"
+  ],
+  "agents": [
+    "fe-dev",
+    "reviewer",
+    "tester"
+  ],
+  "src": [
+    {
+      "depth": 0,
+      "path": "(giữ nguyên code hiện có)",
+      "note": ""
+    }
+  ]
+}

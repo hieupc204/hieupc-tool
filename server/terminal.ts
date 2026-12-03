@@ -3,18 +3,35 @@ import { randomUUID } from 'node:crypto';
 import { readlink, stat } from 'node:fs/promises';
 import type { IncomingMessage, Server } from 'node:http';
 import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import serializeAddon from '@xterm/addon-serialize';
+import headless from '@xterm/headless';
 import pty from 'node-pty';
 import { createActivityTracker } from './activity.ts';
+import { countChanged, type Snapshot, snapshotChanges } from './agentFiles.ts';
+import {
+  type AgentState,
+  archiveTurn,
+  type HookEvent,
+  isTaskNotification,
+  MAX_HISTORY,
+  reduceAgent,
+  type TurnRecord,
+} from './agentState.ts';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { isTrustedOrigin } from './security.ts';
+
+/** Thư mục chứa lệnh wt-plan / wt-step, thêm vào PATH của shell */
+const BIN_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'bin');
 
 export const TERMINAL_WS_PATH = '/ws/terminal';
 
 const execFileAsync = promisify(execFile);
 
-/** Các phiên đang chạy, để tra thư mục hiện tại của shell theo id. */
-const sessions = new Map<string, pty.IPty>();
+/** Các phiên đang chạy (kể cả phiên không có trang nào đang xem), theo id. */
+const sessions = new Map<string, Session>();
 
 export async function isDirectory(dir: string): Promise<boolean> {
   try {
@@ -26,7 +43,7 @@ export async function isDirectory(dir: string): Promise<boolean> {
 
 /** Thư mục hiện tại của shell trong phiên (nơi người dùng đã `cd` tới). */
 export async function getSessionCwd(sessionId: string): Promise<string | null> {
-  const term = sessions.get(sessionId);
+  const term = sessions.get(sessionId)?.term;
   if (!term) return null;
   try {
     if (process.platform === 'linux') return await readlink(`/proc/${term.pid}/cwd`);
@@ -38,30 +55,454 @@ export async function getSessionCwd(sessionId: string): Promise<string | null> {
   }
 }
 
+/**
+ * Nhận một sự kiện hook của Claude Code chạy trong phiên có token này.
+ * Trả về false nếu không có phiên nào khớp token (hook giả hoặc phiên đã đóng).
+ */
+/** Trạng thái agent của phiên có token này; mark = ghi thêm vào trạng thái (không gửi lên trang) */
+export function agentStateFor(token: string, mark?: Partial<AgentState>): AgentState | null {
+  for (const s of sessions.values()) {
+    if (s.agentToken !== token) continue;
+    if (mark && s.agent) s.agent = { ...s.agent, ...mark };
+    return s.agent;
+  }
+  return null;
+}
+
+/** Phiên Claude Code đang chạy (chưa xong lượt) trong các tab terminal: id phiên Claude → trạng thái */
+export function runningClaudeSessions(): Map<string, AgentState['status']> {
+  const out = new Map<string, AgentState['status']>();
+  for (const s of sessions.values()) {
+    const a = s.agent;
+    if (a?.claudeSession && a.status !== 'done' && a.status !== 'interrupted') out.set(a.claudeSession, a.status);
+  }
+  return out;
+}
+
+export function applyAgentEvent(token: string, event: HookEvent): boolean {
+  if (!token) return false;
+  let session: Session | undefined;
+  for (const s of sessions.values()) if (s.agentToken === token) session = s;
+  if (!session) return false;
+  updateAgent(session, event);
+  trackFiles(session, event);
+  return true;
+}
+
+/** Gửi trạng thái agent và lịch sử tiến trình của tab lên trang */
+function sendAgent(session: Session): void {
+  sendTo(session.ws, { type: 'agent', state: session.agent, history: session.history });
+}
+
+/** Xoá lịch sử tiến trình của một tab (nút "Xoá" trong panel Agent) */
+export function clearAgentHistory(sessionId: string): boolean {
+  const session = sessions.get(sessionId);
+  if (!session) return false;
+  session.history = [];
+  if (session.agent) session.agent = { ...session.agent, history: [] };
+  sendAgent(session);
+  return true;
+}
+
+/** Áp sự kiện (của hook, hoặc web-tool tự sinh) vào agent của phiên và gửi lên trang nếu có đổi */
+function updateAgent(session: Session, event: HookEvent): void {
+  const prev = session.agent;
+  let next = reduceAgent(prev, event);
+  if (next === prev) return;
+  // Lịch sử thuộc về tab, không mất khi thoát claude rồi chạy lại
+  if (!next && prev) session.history = archiveTurn(prev, Date.now());
+  else if (next && !prev && session.history.length > 0) {
+    next = { ...next, history: [...session.history, ...(next.history ?? [])].slice(-MAX_HISTORY) };
+  }
+  if (next) session.history = next.history ?? [];
+  session.agent = next;
+  if (next) {
+    session.interruptArmed = next.status !== 'done' && next.status !== 'interrupted';
+    if (!next.termTitle && session.termTitle) {
+      session.agent = reduceAgent(next, { hook_event_name: 'WebToolTitle', title: session.termTitle });
+    }
+  }
+  sendAgent(session);
+  watchBackground(session);
+}
+
+// ---- Số file đổi trong git của lượt hiện tại ----
+
+function trackFiles(session: Session, event: HookEvent): void {
+  const name = event.hook_event_name;
+  const cwd = event.cwd;
+  if (name === 'UserPromptSubmit' && !isTaskNotification(event) && cwd) {
+    session.filesCwd = cwd;
+    session.filesBaseline = snapshotChanges(cwd);
+    return;
+  }
+  if (!session.filesBaseline || !['PostToolUse', 'PostToolUseFailure', 'Stop'].includes(name ?? '')) return;
+  // Gộp các lần đếm sát nhau: git status trên repo lớn không rẻ
+  clearTimeout(session.filesTimer);
+  session.filesTimer = setTimeout(() => void recountFiles(session), name === 'Stop' ? 50 : 600);
+}
+
+async function recountFiles(session: Session): Promise<void> {
+  const baseline = session.filesBaseline;
+  if (!baseline || !session.filesCwd) return;
+  const before: Snapshot = await baseline;
+  const count = countChanged(before, await snapshotChanges(session.filesCwd));
+  // Lượt mới đã bắt đầu trong lúc đang đếm
+  if (session.filesBaseline !== baseline || !session.agent || !sessions.has(session.id)) return;
+  if (count === null || count === session.agent.gitFilesChanged) return;
+  session.agent = { ...session.agent, gitFilesChanged: count };
+  sendAgent(session);
+}
+
+// ---- Đọc màn hình: bị ngắt (Esc), shell chạy nền ----
+
+const ANSI = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
+/** Claude Code in dòng này khi bị ngắt giữa lượt (Esc, Ctrl+C) */
+const INTERRUPTED = /interrupted\s*(?:by\s*user|·\s*What\s*should)/i;
+
+/** Chỉ tin chữ "Interrupted" khi người dùng vừa bấm Esc / Ctrl+C (Claude Code vẽ lại cả hội thoại khi đổi cỡ) */
+const INTERRUPT_WINDOW_MS = 5000;
+
+function watchInterrupt(session: Session, data: string): void {
+  if (!session.interruptArmed || Date.now() - session.interruptKeyAt > INTERRUPT_WINDOW_MS) return;
+  session.outputTail = (session.outputTail + data.replace(ANSI, ' ')).slice(-400);
+  if (!INTERRUPTED.test(session.outputTail)) return;
+  session.outputTail = '';
+  session.interruptArmed = false;
+  updateAgent(session, { hook_event_name: 'WebToolInterrupt' });
+}
+
+/** Chân màn hình của Claude Code: "1 shell still running", "2 background tasks"… */
+const BACKGROUND_COUNT =
+  /(\d+)\s+(?:background\s+(?:tasks?|shells?|bash(?:es)?|jobs?)|(?:shells?|bash(?:es)?|tasks?|jobs?)\s+(?:still\s+)?running)/i;
+/** Chưa từng thấy dòng đếm shell nền sau chừng này thì coi như đã xong, không để kẹt "chờ tác vụ nền" */
+const BACKGROUND_GIVE_UP_MS = 20_000;
+
+function backgroundOnScreen(session: Session): number | null {
+  const buffer = session.screen.buffer.active;
+  const bottom = buffer.baseY + session.screen.rows;
+  for (let y = bottom - 1; y >= Math.max(0, bottom - 6); y--) {
+    const text = buffer.getLine(y)?.translateToString(true) ?? '';
+    const m = BACKGROUND_COUNT.exec(text);
+    if (m) return Number(m[1]);
+  }
+  return null;
+}
+
+/** Có shell chạy nền thì đọc chân màn hình định kỳ để biết khi nào chúng xong */
+function watchBackground(session: Session): void {
+  const waiting = (session.agent?.backgroundShells?.length ?? 0) > 0;
+  if (!waiting) {
+    clearInterval(session.backgroundTimer);
+    session.backgroundTimer = undefined;
+    session.backgroundSince = 0;
+    return;
+  }
+  if (session.agent?.status === 'background' && !session.backgroundSince) session.backgroundSince = Date.now();
+  if (session.backgroundTimer) return;
+  session.backgroundTimer = setInterval(() => {
+    if (!sessions.has(session.id) || !session.agent) return watchBackground(session);
+    const count = backgroundOnScreen(session);
+    const stale =
+      count === null &&
+      session.agent.backgroundSeen == null &&
+      session.backgroundSince > 0 &&
+      Date.now() - session.backgroundSince > BACKGROUND_GIVE_UP_MS;
+    updateAgent(session, { hook_event_name: 'WebToolBackground', count, force: stale });
+  }, 1500);
+}
+
+// ---- Bàn phím ----
+
+/**
+ * Claude Code coi một cụm ký tự đến cùng lúc là nội dung dán, nên Enter đi liền sau chữ (gõ nhanh,
+ * hoặc pty gộp hai lần gửi) chỉ thành xuống dòng. Tách Enter ở cuối ra và gửi sau chữ một nhịp.
+ * Nội dung dán thật (bracketed paste) thì giữ nguyên.
+ */
+const ENTER_GAP_MS = 40;
+
+function enqueueInput(session: Session, data: string): void {
+  if (data === '\x1b' || data === '\x1b\x1b' || data.includes('\x03')) {
+    session.interruptKeyAt = Date.now();
+    session.outputTail = '';
+  }
+  const pasted = data.includes('\x1b[200~');
+  if (!pasted && data.length > 1 && data.endsWith('\r') && !data.startsWith('\x1b')) {
+    session.inputQueue.push(data.slice(0, -1), '\r');
+  } else {
+    session.inputQueue.push(data);
+  }
+  if (!session.inputTimer) pumpInput(session);
+}
+
+function pumpInput(session: Session): void {
+  session.inputTimer = undefined;
+  while (session.inputQueue.length > 0) {
+    const data = session.inputQueue[0];
+    if (data === '\r') {
+      const wait = session.lastTextAt + ENTER_GAP_MS - Date.now();
+      if (wait > 0) {
+        session.inputTimer = setTimeout(() => pumpInput(session), wait);
+        return;
+      }
+    }
+    session.inputQueue.shift();
+    if (!sessions.has(session.id)) continue;
+    session.term.write(data);
+    if (data !== '\r') session.lastTextAt = Date.now();
+  }
+}
+
 function clampSize(value: string | null, fallback: number, max: number): number {
   const n = Number.parseInt(value ?? '', 10);
   return Number.isFinite(n) && n > 0 ? Math.min(n, max) : fallback;
 }
 
+// Biến chỉ dùng để chạy server, không truyền vào shell: HOST làm zsh hiện sai tên máy trên prompt,
+// NODE_ENV=production làm `npm install` trong terminal bỏ qua devDependencies.
+const SERVER_ONLY_ENV = ['HOST', 'PORT', 'NODE_ENV'];
+
+/** Địa chỉ hook của Claude Code gửi sự kiện về (xem server/agent.ts) */
+export const AGENT_HOOK_PATH = '/agent-hook';
+
+function shellEnv(sessionId: string, agentToken: string): Record<string, string> {
+  const port = Number(process.env.PORT) || 3001;
+  const env: Record<string, string> = {
+    TERM_PROGRAM: 'web-tool',
+    // Hook của Claude Code dùng các biến này để báo về đúng tab; ngoài web-tool không có nên hook không làm gì
+    WEB_TOOL_SESSION: sessionId,
+    WEB_TOOL_AGENT_TOKEN: agentToken,
+    WEB_TOOL_AGENT_URL: `http://127.0.0.1:${port}${AGENT_HOOK_PATH}`,
+  };
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined && !SERVER_ONLY_ENV.includes(key) && !(key in env)) env[key] = value;
+  }
+  // Lệnh wt-plan / wt-step để agent khai báo các bước (xem agentState.ts)
+  env.PATH = [env.PATH, BIN_DIR].filter(Boolean).join(path.delimiter);
+  return env;
+}
+
+/** Shell người dùng chọn trong Cài đặt › Terminal; rỗng = shell đăng nhập của máy */
+let preferredShell = '';
+export function setPreferredShell(shell: string): void {
+  preferredShell = shell;
+}
+
 function defaultShell(): { file: string; args: string[] } {
   if (process.platform === 'win32') return { file: 'powershell.exe', args: [] };
   // Login shell để PATH và cấu hình giống Terminal.app
-  return { file: process.env.SHELL || '/bin/zsh', args: ['-l'] };
+  return { file: preferredShell || process.env.SHELL || '/bin/zsh', args: ['-l'] };
+}
+
+/** Gửi một tin tới mọi trang đang mở (vd. mức sử dụng gói vừa cập nhật) */
+export function broadcast(msg: object): void {
+  for (const s of sessions.values()) sendTo(s.ws, msg);
+}
+
+/** Token có thuộc một phiên terminal đang mở không */
+export function hasAgentToken(token: string): boolean {
+  if (!token) return false;
+  for (const s of sessions.values()) if (s.agentToken === token) return true;
+  return false;
 }
 
 type ClientMessage =
   | { type: 'input'; data: string }
-  | { type: 'resize'; cols: number; rows: number };
+  | { type: 'resize'; cols: number; rows: number }
+  | { type: 'kill' };
+
+// Shell sống độc lập với kết nối WebSocket: khoá máy, mất mạng hay tải lại trang chỉ làm rớt
+// kết nối, shell vẫn chạy tiếp và trang nối lại đúng phiên (?session=<id>). Mỗi phiên giữ một
+// terminal ảo (xterm headless) nhận cùng output, để lúc nối lại gửi đúng màn hình + lịch sử cuộn.
+// Shell chỉ bị tắt khi người dùng đóng tab (tin nhắn `kill`), shell tự thoát, hoặc không ai
+// nối lại trong DETACHED_TTL_MS.
+
+const DETACHED_TTL_MS = (Number(process.env.WEB_TOOL_DETACHED_TTL_HOURS) || 24) * 3_600_000;
+const SCROLLBACK = 5000;
+
+interface Session {
+  id: string;
+  term: pty.IPty;
+  screen: InstanceType<typeof headless.Terminal>;
+  serializer: InstanceType<typeof serializeAddon.SerializeAddon>;
+  activity: ReturnType<typeof createActivityTracker>;
+  /** Bí mật riêng của phiên, hook phải gửi kèm để báo trạng thái agent */
+  agentToken: string;
+  /** Agent (Claude Code) đang chạy trong phiên, dựng từ sự kiện hook; null = không có */
+  agent: AgentState | null;
+  /** Kết nối đang gắn với phiên; null = không có trang nào đang xem */
+  ws: WebSocket | null;
+  /** Hẹn giờ tắt shell khi không ai nối lại */
+  expiry: ReturnType<typeof setTimeout> | null;
+  /** Tiêu đề terminal gần nhất (Claude Code đặt tên việc vào đây) */
+  termTitle: string;
+  /** Agent đang chạy: dò chữ "Interrupted" trong output */
+  interruptArmed: boolean;
+  outputTail: string;
+  backgroundTimer?: ReturnType<typeof setInterval>;
+  backgroundSince: number;
+  filesBaseline?: Promise<Snapshot>;
+  filesCwd?: string;
+  filesTimer?: ReturnType<typeof setTimeout>;
+  inputQueue: string[];
+  inputTimer?: ReturnType<typeof setTimeout>;
+  lastTextAt: number;
+  interruptKeyAt: number;
+  /** Lịch sử tiến trình của tab, gồm cả các phiên claude đã thoát */
+  history: TurnRecord[];
+}
+
+const sendTo = (ws: WebSocket | null, msg: object) => {
+  if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
+};
+
+function createSession(cwd: string, cols: number, rows: number): Session {
+  const { file, args } = defaultShell();
+  const id = randomUUID();
+  const agentToken = randomUUID();
+  const term = pty.spawn(file, args, { name: 'xterm-256color', cols, rows, cwd, env: shellEnv(id, agentToken) });
+  const screen = new headless.Terminal({ cols, rows, scrollback: SCROLLBACK, allowProposedApi: true });
+  const serializer = new serializeAddon.SerializeAddon();
+  screen.loadAddon(serializer as unknown as Parameters<typeof screen.loadAddon>[0]);
+
+  const session: Session = {
+    id,
+    term,
+    screen,
+    serializer,
+    activity: createActivityTracker((state) => sendTo(session.ws, { type: 'activity', state })),
+    agentToken,
+    agent: null,
+    ws: null,
+    expiry: null,
+    termTitle: '',
+    interruptArmed: false,
+    outputTail: '',
+    backgroundSince: 0,
+    inputQueue: [],
+    lastTextAt: 0,
+    interruptKeyAt: 0,
+    history: [],
+  };
+  sessions.set(session.id, session);
+
+  screen.onTitleChange((title) => {
+    session.termTitle = title;
+    if (session.agent) updateAgent(session, { hook_event_name: 'WebToolTitle', title });
+  });
+
+  term.onData((data) => {
+    session.activity.output();
+    screen.write(data);
+    sendTo(session.ws, { type: 'output', data });
+    watchInterrupt(session, data);
+  });
+
+  term.onExit(({ exitCode }) => {
+    disposeSession(session);
+    sendTo(session.ws, { type: 'exit', code: exitCode });
+    session.ws?.close();
+  });
+
+  return session;
+}
+
+function disposeSession(session: Session): void {
+  if (!sessions.has(session.id)) return;
+  sessions.delete(session.id);
+  if (session.expiry) clearTimeout(session.expiry);
+  clearInterval(session.backgroundTimer);
+  clearTimeout(session.filesTimer);
+  clearTimeout(session.inputTimer);
+  session.activity.stop();
+  session.screen.dispose();
+}
+
+function killSession(session: Session): void {
+  disposeSession(session);
+  try {
+    session.term.kill();
+  } catch {
+    // Đã thoát
+  }
+}
+
+function resizeSession(session: Session, cols: number, rows: number): void {
+  // Không đổi thì bỏ qua: resize làm shell (zsh) vẽ lại prompt, lặp dòng khi nối lại
+  if (session.term.cols === cols && session.term.rows === rows) return;
+  try {
+    session.term.resize(cols, rows);
+    session.screen.resize(cols, rows);
+  } catch {
+    // pty vừa thoát giữa chừng
+  }
+}
+
+/** Gắn một kết nối vào phiên; kết nối cũ (vd. tab trình duyệt khác) bị thay thế */
+function attach(session: Session, ws: WebSocket, resumed: boolean): void {
+  if (session.expiry) {
+    clearTimeout(session.expiry);
+    session.expiry = null;
+  }
+  const previous = session.ws;
+  session.ws = ws;
+  if (previous && previous !== ws) {
+    sendTo(previous, { type: 'error', message: 'Phiên này đã được mở ở nơi khác.' });
+    previous.close(4001, 'taken-over');
+  }
+
+  sendTo(ws, { type: 'ready', id: session.id, resumed });
+  if (resumed) {
+    // Chờ terminal ảo xử lý hết output đang dở rồi mới chụp màn hình
+    session.screen.write('', () => {
+      if (session.ws !== ws) return;
+      sendTo(ws, { type: 'replay', data: session.serializer.serialize({ scrollback: SCROLLBACK }) });
+      if (session.activity.isBusy()) sendTo(ws, { type: 'activity', state: 'busy' });
+      if (session.agent || session.history.length > 0) sendAgent(session);
+    });
+  }
+
+  ws.on('message', (raw) => {
+    if (session.ws !== ws || !sessions.has(session.id)) return;
+    let msg: ClientMessage;
+    try {
+      msg = JSON.parse(String(raw));
+    } catch {
+      return;
+    }
+    if (msg.type === 'input' && typeof msg.data === 'string') {
+      session.activity.input();
+      enqueueInput(session, msg.data);
+    } else if (msg.type === 'resize') {
+      resizeSession(session, clampSize(String(msg.cols), 80, 500), clampSize(String(msg.rows), 24, 300));
+    } else if (msg.type === 'kill') {
+      killSession(session);
+    }
+  });
+
+  ws.on('close', () => {
+    if (session.ws !== ws) return;
+    session.ws = null;
+    if (sessions.has(session.id)) session.expiry = setTimeout(() => killSession(session), DETACHED_TTL_MS);
+  });
+}
 
 async function handleConnection(ws: WebSocket, req: IncomingMessage): Promise<void> {
   const params = new URL(req.url ?? '', 'http://localhost').searchParams;
-  const send = (msg: object) => {
-    if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
-  };
+  const cols = clampSize(params.get('cols'), 80, 500);
+  const rows = clampSize(params.get('rows'), 24, 300);
+
+  // Nối lại phiên cũ nếu còn
+  const existing = sessions.get(params.get('session') ?? '');
+  if (existing) {
+    resizeSession(existing, cols, rows);
+    attach(existing, ws, true);
+    return;
+  }
 
   // Tin nhắn có thể tới trong lúc đang kiểm tra thư mục, giữ lại để không mất phím gõ
-  const pending: string[] = [];
-  const queue = (raw: unknown) => pending.push(String(raw));
+  const pending: unknown[] = [];
+  const queue = (raw: unknown) => pending.push(raw);
   ws.on('message', queue);
 
   const defaultCwd = process.env.WEB_TOOL_CWD || os.homedir();
@@ -69,76 +510,24 @@ async function handleConnection(ws: WebSocket, req: IncomingMessage): Promise<vo
   const cwdOk = requestedCwd ? await isDirectory(requestedCwd) : false;
   if (ws.readyState !== ws.OPEN) return;
 
-  const { file, args } = defaultShell();
-  let term: pty.IPty;
+  let session: Session;
   try {
-    term = pty.spawn(file, args, {
-      name: 'xterm-256color',
-      cols: clampSize(params.get('cols'), 80, 500),
-      rows: clampSize(params.get('rows'), 24, 300),
-      cwd: cwdOk ? requestedCwd! : defaultCwd,
-      env: { ...process.env, TERM_PROGRAM: 'web-tool' } as Record<string, string>,
-    });
+    session = createSession(cwdOk ? requestedCwd! : defaultCwd, cols, rows);
   } catch (err) {
-    send({ type: 'error', message: `Không khởi động được shell: ${String(err)}` });
+    sendTo(ws, { type: 'error', message: `Không khởi động được shell: ${String(err)}` });
     ws.close();
     return;
   }
 
-  const id = randomUUID();
-  sessions.set(id, term);
-  send({ type: 'ready', id });
-  if (requestedCwd && !cwdOk) {
-    send({ type: 'error', message: `Không tìm thấy thư mục ${requestedCwd}, mở ở thư mục mặc định.` });
+  if (params.get('session')) {
+    sendTo(ws, { type: 'error', message: 'Shell cũ không còn chạy (server đã khởi động lại hoặc shell đã bị tắt), đã mở shell mới.' });
   }
-
-  let exited = false;
-  const activity = createActivityTracker((state) => send({ type: 'activity', state }));
-
-  term.onData((data) => {
-    activity.output();
-    send({ type: 'output', data });
-  });
-
-  term.onExit(({ exitCode }) => {
-    exited = true;
-    activity.stop();
-    sessions.delete(id);
-    send({ type: 'exit', code: exitCode });
-    ws.close();
-  });
-
-  const onMessage = (raw: string) => {
-    if (exited) return;
-    let msg: ClientMessage;
-    try {
-      msg = JSON.parse(raw);
-    } catch {
-      return;
-    }
-    if (msg.type === 'input' && typeof msg.data === 'string') {
-      activity.input();
-      term.write(msg.data);
-    } else if (msg.type === 'resize') {
-      const cols = clampSize(String(msg.cols), 80, 500);
-      const rows = clampSize(String(msg.rows), 24, 300);
-      try {
-        term.resize(cols, rows);
-      } catch {
-        // pty vừa thoát giữa chừng
-      }
-    }
-  };
-
+  if (requestedCwd && !cwdOk) {
+    sendTo(ws, { type: 'error', message: `Không tìm thấy thư mục ${requestedCwd}, mở ở thư mục mặc định.` });
+  }
   ws.off('message', queue);
-  pending.forEach(onMessage);
-  ws.on('message', (raw) => onMessage(String(raw)));
-
-  ws.on('close', () => {
-    activity.stop();
-    sessions.delete(id);
-    if (!exited) term.kill();
-  });
+  attach(session, ws, false);
+  for (const raw of pending) ws.emit('message', raw);
 }
 
 export function attachTerminal(server: Server): void {

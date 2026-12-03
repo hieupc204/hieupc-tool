@@ -9,6 +9,24 @@ Cách dùng file này: đánh dấu `[x]` vào mục bạn muốn làm, ghi đi�
 - [x] **Lưu repo** — lưu thư mục đang đứng hoặc dán đường dẫn; bấm repo là mở terminal tại đó.
 - [x] **Chọn thư mục bằng hộp duyệt** — nút thư mục cạnh ô dán đường dẫn, có nhãn `git` cho repo.
 - [x] **Thông báo khi chạy xong** — bản đầu tiên, xem phần "Cần bạn xem lại".
+- [x] **Giao diện mới theo UI_DESIGN_SPEC** — token màu, sidebar repo (tách tiền tố, tooltip, badge Chờ), thanh tab gọn, dải tiến độ mini, status bar powerline có `+ ~ ↑ ↓`, panel phải Agent / Thay đổi / Cây thư mục thu gọn được, timeline icon theo loại bước, cây thư mục icon theo ngôn ngữ, modal Cài đặt có tìm kiếm, phím `⌘, ⌘B ⌘J`.
+  - Cài đặt đủ các mục Chung, Mức sử dụng (số thật từ status line của Claude Code), Terminal (shell, con trỏ, số dòng lưu).
+  - Chưa làm: dòng "Tuần này theo model" (status line không gửi số theo model); khung câu hỏi vàng có nút trả lời nhanh và ô nhập trong terminal; nút "Lịch sử phiên"; trạng thái bước lỗi (đỏ) vì hook chưa báo tool chạy lỗi.
+  - Ghi chú:
+- [x] **Chạy nền trên Mac** — LaunchAgent ở cổng 3100 (`npm run service install`), chạy song song được với bản dev; giao diện dev cố định cổng 5180.
+- [x] **Pháo hoa khi agent xong** — ghép thành chữ theo tình huống (có bước lỗi, sửa nhiều file, chạy lâu, xong nhanh, ngẫu nhiên), sửa được trong Cài đặt › Agent. Hook nhắc agent cập nhật danh sách bước nếu định dừng khi còn dở.
+- [x] **Linh vật GUBI** — thay logo ở panel Agent, đổi dáng theo việc đang làm (nghĩ, đọc, tìm, sửa, build, test, push, chờ, lỗi, xong, ngủ). Đã bỏ vòng tiến độ, bong bóng `…` và thẻ "Đang làm" thừa.
+- [x] **Log phiên** — xem lại từng phiên Claude Code theo lượt Input → Tool → Output, kèm token / chi phí, tìm kiếm, lọc, mở lại phiên trong terminal (`claude --resume`).
+- [x] **Báo cáo token** — thay tool "Thống kê" cũ: Ngày / Tháng / Năm, KPI, biểu đồ theo repo, lọc repo, bảng theo kỳ và theo repo, xuất CSV. Kho `data/token-usage` giữ số liệu lâu hơn 30 ngày của Claude Code.
+  - Chưa làm: % so với kỳ trước chỉ có nghĩa khi kho tích luỹ đủ lâu.
+  - Ghi chú:
+- [x] **Bảng giá token trong Cài đặt** — sửa giá từng model, cảnh báo model thiếu giá, về giá mặc định; đổi giá là chi phí ở cả hai màn tính lại.
+- [x] **Popup xem file / diff tô màu như VS Code** — bấm file ở Cây thư mục hoặc nút ⤢ ở tab Thay đổi: popup lớn, theme Dark+ (Shiki), tab Thay đổi / Nội dung, "Toàn bộ file", F7 qua từng đoạn đổi, `[` `]` sang file khác, mở bằng VS Code.
+  - Chưa làm: diff hai cột cạnh nhau.
+  - Ghi chú:
+- [x] **Chuẩn hoá repo + Thư viện cấu trúc** (STD-01…08, `docs/features/chuan-hoa-repo/`) — quét lớp vibe các repo đã lưu, chấm điểm x/10, xem trước từng thay đổi, áp dụng an toàn trên nhánh `chore/vibe-structure` (1 commit, không push, lỗi thì hoàn tác), chuẩn hoá hàng loạt, 15 mẫu theo stack, nhân bản / tạo mẫu từ repo. 45 unit test (`npm test`).
+  - Chưa làm: luật 4 chỉ kiểm tra lệnh tồn tại, không chạy thật; luật 11 đếm endpoint theo ước lượng; chưa có wizard "Thêm repo" trong màn này.
+  - Ghi chú:
 
 ## Cần bạn xem lại: thông báo khi agent chạy xong
 
@@ -25,7 +43,7 @@ Các điểm bạn có thể muốn chỉnh:
   - Ghi chú:
 - [ ] **Âm thanh** — hiện không có tiếng riêng (chỉ có tiếng của thông báo hệ thống nếu máy bật). Có cần thêm tiếng "ting" không?
   - Ghi chú:
-- [ ] **Phân biệt "xong" và "đang hỏi bạn"** — hiện cả hai đều chung một kiểu báo, trừ khi agent tự gửi chuông/thông báo. Muốn tách riêng thì cần nhận diện theo từng agent (Claude Code, Codex…).
+- [x] **Phân biệt "xong" và "đang hỏi bạn"** — đã làm cho Claude Code qua hook (xem mục "Theo dõi agent" bên dưới): đang hỏi = chấm vàng. Codex… vẫn dùng cách đoán cũ.
   - Ghi chú:
 - [ ] **Bật chuông trong Claude Code** — để Claude Code tự kêu chuông đúng lúc cần bạn, đặt kênh thông báo của nó thành chuông terminal. Tôi chưa cấu hình giúp vì đó là cài đặt riêng của bạn.
   - Ghi chú:
@@ -49,6 +67,8 @@ Các điểm bạn có thể muốn chỉnh:
   - [ ] Phím tắt chuyển tab và chuyển repo
   - [ ] Đổi tên tab
   - [ ] Chỉnh cỡ chữ
+  - Ghi chú:
+- [x] **8. Theo dõi agent (Claude Code)** — bản làm thử, chờ bạn xem. Ô ở cuối thanh trạng thái: bước x/y, việc đang làm, số subagent đang chạy, thời gian; bấm mở bảng chi tiết. Bật bằng nút trong bảng (thêm hook vào `~/.claude/settings.json`).
   - Ghi chú:
 - [ ] **7. Truy cập từ điện thoại** — cần làm đăng nhập trước, vì hiện server chỉ cho máy này kết nối.
   - Ghi chú:

@@ -1,4 +1,11 @@
-import { type Dispatch, type PointerEvent, type SetStateAction, useEffect, useMemo, useRef, useState } from 'react';
+import { type Dispatch, type PointerEvent, type ReactElement, type SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import type { AgentState, DotState, TurnRecord } from './agent.ts';
+import { AgentView } from './AgentView.tsx';
+import { FileModal } from './FileModal.tsx';
+import { FileTree } from './FileTree.tsx';
+import { PanelTerminal } from './PanelTerminal.tsx';
+import type { TerminalTheme } from './themes.ts';
 import {
   type ChangedFile,
   type DiffLine,
@@ -10,6 +17,9 @@ import {
   saveViewed,
   viewedKey,
 } from './review.ts';
+
+// Panel bên phải terminal: Agent (tiến trình), Thay đổi (diff chưa commit), Cây thư mục.
+// Thu gọn được thành dải dọc 46px (⌘J).
 
 const STATUS_LABEL: Record<string, string> = {
   M: 'sửa',
@@ -29,14 +39,15 @@ const LINE_LIMIT = 800;
 /** Ít file thì mở sẵn hết, nhiều quá thì để người dùng tự mở */
 const AUTO_EXPAND_FILES = 8;
 
-const WIDTH_KEY = 'web-tool.review-width';
-const MIN_WIDTH = 320;
+const WIDTH_KEY = 'web-tool.right-panel-width';
+const MIN_WIDTH = 260;
+const DEFAULT_WIDTH = 300;
 
 function loadWidth(): number {
   try {
-    return Number(localStorage.getItem(WIDTH_KEY)) || 560;
+    return Number(localStorage.getItem(WIDTH_KEY)) || DEFAULT_WIDTH;
   } catch {
-    return 560;
+    return DEFAULT_WIDTH;
   }
 }
 
@@ -48,27 +59,86 @@ function saveWidth(width: number) {
   }
 }
 
+export type PanelView = 'agent' | 'changes' | 'files';
+
+const VIEW_TITLES: Record<PanelView, string> = { agent: 'AGENT', changes: 'THAY ĐỔI', files: 'CÂY THƯ MỤC' };
+
+const ICONS: Record<PanelView | 'split' | 'collapse' | 'expand', ReactElement> = {
+  agent: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <rect x="5" y="3" width="14" height="18" rx="2" />
+      <path d="M9 8h6M9 12h6M9 16h3" />
+    </svg>
+  ),
+  changes: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <path d="M12 3v8M8 7h8M8 17h8" />
+      <rect x="3" y="2" width="18" height="20" rx="3" opacity=".55" />
+    </svg>
+  ),
+  files: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+    </svg>
+  ),
+  split: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M12 4v16" />
+    </svg>
+  ),
+  collapse: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <path d="m9 6 6 6-6 6" />
+    </svg>
+  ),
+  expand: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <path d="m15 6-6 6 6 6" />
+    </svg>
+  ),
+};
+
 interface Props {
+  view: PanelView;
+  onViewChange: (view: PanelView) => void;
+  collapsed: boolean;
+  onCollapsedChange: (collapsed: boolean) => void;
+  agent: AgentState | null;
+  /** Trạng thái của tab đang chọn, cho chấm và chữ dọc khi thu gọn */
+  dot: DotState;
+  dotLabel: string;
+  /** Gửi phím vào terminal của tab đang chọn (Esc để dừng agent, trả lời nhanh…) */
+  onSend: (data: string) => void;
+  /** Lịch sử tiến trình của tab đang chọn, và nút xoá lịch sử */
+  history: TurnRecord[];
+  onClearHistory: () => void;
+  theme: TerminalTheme;
   result: ReviewResult | null;
   error: string | null;
   onRefresh: () => void;
-  onClose: () => void;
+  split: boolean;
+  splitTitle: string;
+  onToggleSplit: () => void;
 }
 
-export function ReviewPanel({ result, error, onRefresh, onClose }: Props) {
+export function RightPanel(props: Props) {
+  const { view, collapsed, result, error } = props;
   const panelRef = useRef<HTMLElement>(null);
   const [width, setWidth] = useState(loadWidth);
   const [expanded, setExpanded] = useState(false);
   /** File người dùng đã tự đóng/mở, theo từng repo; chưa đụng tới thì theo mặc định */
   const [toggled, setToggled] = useState<Toggled>({});
+  /** Tăng khi bấm tải lại, để cây thư mục đọc lại */
+  const [treeKey, setTreeKey] = useState(0);
 
   const startResize = (event: PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     const handle = event.currentTarget;
     handle.setPointerCapture(event.pointerId);
     const right = panelRef.current!.getBoundingClientRect().right;
-    // Chừa chỗ cho bảng repo và terminal bên trái, khớp với max-width trong CSS
-    const max = Math.max(MIN_WIDTH, panelRef.current!.parentElement!.clientWidth - 650);
+    // Chừa chỗ cho terminal bên trái
+    const max = Math.max(MIN_WIDTH, panelRef.current!.parentElement!.clientWidth - 420);
     let next = width;
     const move = (e: globalThis.PointerEvent) => {
       next = Math.round(Math.min(max, Math.max(MIN_WIDTH, right - e.clientX)));
@@ -86,46 +156,132 @@ export function ReviewPanel({ result, error, onRefresh, onClose }: Props) {
   };
 
   const review = result?.root ? result : null;
+  const changeCount = review?.total ?? 0;
+  const open = (next?: PanelView) => {
+    props.onCollapsedChange(false);
+    if (next) props.onViewChange(next);
+  };
+
+  const viewButton = (v: PanelView, onClick: () => void, active: boolean) => (
+    <button
+      key={v}
+      className={`ib${active ? ' on' : ''}`}
+      title={v === 'agent' ? 'Agent' : v === 'changes' ? 'Thay đổi chưa commit' : 'Cây thư mục'}
+      aria-label={v === 'agent' ? 'Agent' : v === 'changes' ? 'Thay đổi chưa commit' : 'Cây thư mục'}
+      aria-pressed={active}
+      onClick={onClick}
+    >
+      {ICONS[v]}
+      {v === 'changes' && changeCount > 0 && <span className="ib-count">{changeCount}</span>}
+    </button>
+  );
+
+  if (collapsed) {
+    return (
+      <aside className="rp is-collapsed" aria-label="Panel phải (thu gọn)">
+        <div className="rstrip">
+          <button className="ib" title="Mở rộng panel (⌘J)" aria-label="Mở rộng panel" onClick={() => open()}>
+            {ICONS.expand}
+          </button>
+          <span className="sep2" />
+          {(['agent', 'changes', 'files'] as const).map((v) => viewButton(v, () => open(v), false))}
+          <span className="sep2" />
+          <i className={`dot d-${props.dot}`} />
+          <span className="vt">{props.dotLabel.toUpperCase()}</span>
+        </div>
+      </aside>
+    );
+  }
 
   return (
     <aside
       ref={panelRef}
-      className={`review-panel${expanded ? ' is-expanded' : ''}`}
+      className={`rp${expanded ? ' is-expanded' : ''}`}
       style={expanded ? undefined : { width }}
-      aria-label="Thay đổi chưa commit"
+      aria-label="Panel phải"
     >
-      {!expanded && <div className="review-resize" title="Kéo để đổi độ rộng" onPointerDown={startResize} />}
-      <div className="review-header">
-        <span className="review-title">Thay đổi</span>
-        {review && (
-          <span className="review-branch" title={review.root}>
-            {review.root.split('/').pop()} · {review.branch ?? 'detached'}
-          </span>
+      {!expanded && <div className="rp-resize" title="Kéo để đổi độ rộng" onPointerDown={startResize} />}
+      <div className="rph">
+        {(['agent', 'changes', 'files'] as const).map((v) => viewButton(v, () => props.onViewChange(v), view === v))}
+        <span className="ttl">{VIEW_TITLES[view]}</span>
+        {view !== 'agent' && (
+          <>
+            <button
+              className="ib"
+              title="Tải lại ngay (bình thường tự cập nhật)"
+              aria-label="Tải lại"
+              onClick={() => {
+                props.onRefresh();
+                setTreeKey((k) => k + 1);
+              }}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" />
+              </svg>
+            </button>
+            <button
+              className={`ib${expanded ? ' on' : ''}`}
+              title={expanded ? 'Thu nhỏ về bên phải' : 'Phóng to, che terminal'}
+              aria-pressed={expanded}
+              onClick={() => setExpanded((v) => !v)}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                {expanded ? <path d="M14 4v6h6M10 20v-6H4" /> : <path d="M4 10V4h6M20 14v6h-6" />}
+              </svg>
+            </button>
+          </>
         )}
-        <div className="tabs-spacer" />
-        <button className="review-button" title="Tải lại ngay (bình thường tự cập nhật)" onClick={onRefresh}>
-          ↻
-        </button>
         <button
-          className="review-button"
-          title={expanded ? 'Thu nhỏ về bên phải' : 'Phóng to, che terminal'}
-          aria-pressed={expanded}
-          onClick={() => setExpanded((v) => !v)}
+          className={`ib${props.split ? ' on' : ''}`}
+          title={props.splitTitle}
+          aria-label={props.splitTitle}
+          aria-pressed={props.split}
+          onClick={props.onToggleSplit}
         >
-          {expanded ? '⇥' : '⇤'}
+          {ICONS.split}
         </button>
-        <button className="review-button" title="Đóng bảng thay đổi" onClick={onClose}>
-          ×
+        <span className="sep" />
+        <button
+          className="ib"
+          title="Thu gọn panel (⌘J)"
+          aria-label="Thu gọn panel"
+          onClick={() => {
+            setExpanded(false);
+            props.onCollapsedChange(true);
+          }}
+        >
+          {ICONS.collapse}
         </button>
       </div>
-      {error && <p className="repo-error review-message">{error}</p>}
-      {!result && !error && <p className="repo-hint review-message">Đang đọc thay đổi…</p>}
-      {result && !result.root && (
-        <p className="repo-hint review-message">
-          Terminal này không đứng trong repo git nào. Hãy <code>cd</code> vào repo hoặc chọn một tab khác.
-        </p>
+
+      {view === 'agent' && <AgentView agent={props.agent} onSend={props.onSend} history={props.history} onClearHistory={props.onClearHistory} />}
+
+      {view !== 'agent' && (
+        <div className="view">
+          {error && <p className="repo-error review-message">{error}</p>}
+          {!result && !error && <p className="repo-hint review-message">Đang đọc thay đổi…</p>}
+          {result && !result.root && (
+            <p className="repo-hint review-message">
+              Terminal này không đứng trong repo git nào. Hãy <code>cd</code> vào repo hoặc chọn một tab khác.
+            </p>
+          )}
+          {review && view === 'changes' && (
+            <FileList key={review.root} review={review} toggled={toggled} setToggled={setToggled} />
+          )}
+          {/* Giữ cây luôn sống để đổi tab qua lại không mất các thư mục đang mở */}
+          {review && (
+            <div className="tree-pane" hidden={view !== 'files'}>
+              <FileTree key={review.root} root={review.root} changes={review.files} refreshKey={treeKey} />
+            </div>
+          )}
+          {/* Đẩy terminal nhỏ xuống đáy khi phía trên không có gì chiếm chỗ */}
+          <div className="review-fill" />
+        </div>
       )}
-      {review && <FileList key={review.root} review={review} toggled={toggled} setToggled={setToggled} />}
+      {/* Terminal phụ luôn mount (shell sống), chỉ hiện ở view Thay đổi / Cây thư mục */}
+      <div className="subterm-wrap" hidden={view === 'agent'}>
+        <PanelTerminal root={review?.root ?? null} theme={props.theme} />
+      </div>
     </aside>
   );
 }
@@ -140,6 +296,9 @@ function FileList({ review, toggled, setToggled }: FileListProps) {
   const { root, files, total } = review;
   const [viewed, setViewed] = useState(loadViewed);
   const [autoExpand] = useState(files.length <= AUTO_EXPAND_FILES);
+  /** File đang mở trong popup lớn */
+  const [popup, setPopup] = useState<string | null>(null);
+  const closePopup = useCallback(() => setPopup(null), []);
 
   const isViewed = (file: ChangedFile) => viewed[viewedKey(root, file)] === file.version;
   const isOpen = (file: ChangedFile) => toggled[viewedKey(root, file)] ?? (autoExpand && !isViewed(file));
@@ -175,6 +334,27 @@ function FileList({ review, toggled, setToggled }: FileListProps) {
     return <p className="repo-hint review-message">Không có thay đổi nào chưa commit.</p>;
   }
 
+  const popupView = () => {
+    const pos = popup === null ? -1 : files.findIndex((f) => f.path === popup);
+    if (pos < 0) return null;
+    const file = files[pos];
+    return createPortal(
+      <FileModal
+        root={root}
+        file={file.path}
+        status={file.status === '?' ? 'U' : file.status}
+        version={file.version}
+        refreshKey={0}
+        onClose={closePopup}
+        change={file}
+        tab="diff"
+        nav={{ pos: pos + 1, total: files.length, go: (step) => setPopup(files[(pos + step + files.length) % files.length].path) }}
+        viewed={{ on: isViewed(file), toggle: () => toggleViewed(file) }}
+      />,
+      document.body,
+    );
+  };
+
   const sum = (key: 'additions' | 'deletions') => files.reduce((n, f) => n + (f[key] ?? 0), 0);
   const viewedCount = files.filter(isViewed).length;
   const anyOpen = files.some(isOpen);
@@ -206,12 +386,14 @@ function FileList({ review, toggled, setToggled }: FileListProps) {
             changedAgain={Boolean(viewed[viewedKey(root, file)]) && !isViewed(file)}
             onToggle={() => setOpen(file, !isOpen(file))}
             onToggleViewed={() => toggleViewed(file)}
+            onPopup={() => setPopup(file.path)}
           />
         ))}
         {total > files.length && (
           <p className="repo-hint review-message">Chỉ hiện {files.length} trên {total} file.</p>
         )}
       </div>
+      {popupView()}
     </>
   );
 }
@@ -226,9 +408,11 @@ interface FileItemProps {
   changedAgain: boolean;
   onToggle: () => void;
   onToggleViewed: () => void;
+  /** Mở file trong popup lớn */
+  onPopup: () => void;
 }
 
-function FileItem({ root, base, file, open, viewed, changedAgain, onToggle, onToggleViewed }: FileItemProps) {
+function FileItem({ root, base, file, open, viewed, changedAgain, onToggle, onToggleViewed, onPopup }: FileItemProps) {
   const slash = file.path.replace(/\/$/, '').lastIndexOf('/');
   const dir = slash === -1 ? '' : file.path.slice(0, slash + 1);
   const label = STATUS_LABEL[file.status] ?? file.status;
@@ -253,6 +437,11 @@ function FileItem({ root, base, file, open, viewed, changedAgain, onToggle, onTo
             {file.additions !== null && file.additions > 0 && <span className="review-add">+{file.additions}</span>}
             {file.deletions !== null && file.deletions > 0 && <span className="review-del">−{file.deletions}</span>}
           </span>
+        </button>
+        <button className="review-pop" title="Xem trong popup lớn, có tô màu" aria-label="Xem trong popup lớn" onClick={onPopup}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+          </svg>
         </button>
         <label className="review-viewed" title="Đánh dấu đã xem. File bị sửa tiếp thì dấu này tự mất.">
           <input type="checkbox" checked={viewed} onChange={onToggleViewed} />

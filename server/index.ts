@@ -3,11 +3,16 @@ import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
+import { createAgentApiRouter, createAgentHookRouter } from './agent.ts';
 import { createFsRouter } from './fs.ts';
 import { createReposRouter } from './repos.ts';
 import { createReviewRouter } from './review.ts';
+import { createSessionLogRouter, warmSessionLog } from './sessionLog.ts';
+import { createStdRouter } from './std/router.ts';
 import { apiGuard } from './security.ts';
-import { attachTerminal } from './terminal.ts';
+import { AGENT_HOOK_PATH, attachTerminal } from './terminal.ts';
+import { createPricingRouter, loadPrices } from './pricing.ts';
+import { createUsageRouter, seenModels, startTokenUsageScanner } from './tokenUsage.ts';
 import { createUploadsRouter } from './uploads.ts';
 
 // Mặc định chỉ nghe trên loopback: tool này mở shell nên không được lộ ra mạng.
@@ -15,6 +20,9 @@ const HOST = process.env.HOST || '127.0.0.1';
 const PORT = Number(process.env.PORT) || 3001;
 
 const app = express();
+
+// Hook của Claude Code trong terminal gửi về; tự kiểm tra token nên đặt trước apiGuard
+app.use(AGENT_HOOK_PATH, createAgentHookRouter());
 
 app.use('/api', apiGuard, express.json());
 
@@ -26,6 +34,14 @@ app.use('/api/repos', createReposRouter());
 app.use('/api/fs', createFsRouter());
 app.use('/api/review', createReviewRouter());
 app.use('/api/uploads', createUploadsRouter());
+app.use('/api/agent', createAgentApiRouter());
+app.use('/api/usage', createUsageRouter());
+app.use('/api/pricing', createPricingRouter(seenModels));
+void loadPrices();
+startTokenUsageScanner();
+app.use('/api/sessions', createSessionLogRouter());
+app.use('/api', createStdRouter());
+warmSessionLog();
 
 // Production: phục vụ bản build của Vite. Khi dev thì Vite tự phục vụ và proxy sang đây.
 const distDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');

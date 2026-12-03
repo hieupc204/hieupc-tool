@@ -1,0 +1,83 @@
+{
+  "id": "rn",
+  "name": "React Native (Expo)",
+  "cat": "mb",
+  "lang": "TypeScript",
+  "ver": "Expo SDK 52",
+  "ab": "RN",
+  "color": "#61dafb",
+  "detect": {
+    "files": [
+      "app.json"
+    ],
+    "contains": {
+      "app.json": "expo"
+    }
+  },
+  "detectLabel": "app.json có expo",
+  "cmd": {
+    "dev": "npx expo start",
+    "build": "eas build",
+    "test": "npm test",
+    "lint": "npm run lint"
+  },
+  "rules": [
+    "Route theo thư mục app/ (expo-router)",
+    "Style bằng StyleSheet hoặc token dùng chung",
+    "Gọi API qua services/"
+  ],
+  "protect": [
+    ".expo/",
+    ".env"
+  ],
+  "docs": [
+    "00",
+    "01",
+    "02",
+    "03",
+    "04",
+    "09"
+  ],
+  "agents": [
+    "fe-dev",
+    "reviewer",
+    "tester"
+  ],
+  "src": [
+    {
+      "depth": 0,
+      "path": "app/",
+      "note": "expo-router"
+    },
+    {
+      "depth": 1,
+      "path": "(tabs)/",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": "components/",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": "hooks/",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": "services/",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": "assets/",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": "app.json",
+      "note": ""
+    }
+  ]
+}

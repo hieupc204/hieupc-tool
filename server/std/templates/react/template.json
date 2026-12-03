@@ -1,0 +1,119 @@
+{
+  "id": "react",
+  "name": "React + Vite",
+  "cat": "fe",
+  "lang": "TypeScript",
+  "ver": "React 19 · Vite 6",
+  "ab": "Re",
+  "color": "#3fa9d6",
+  "detect": {
+    "files": [
+      "package.json"
+    ],
+    "deps": [
+      "react",
+      "vite"
+    ]
+  },
+  "detectLabel": "package.json có react + vite",
+  "cmd": {
+    "dev": "npm run dev",
+    "build": "npm run build",
+    "test": "npx vitest run",
+    "lint": "npm run lint"
+  },
+  "rules": [
+    "Component dạng function + hooks, không dùng class component",
+    "Gọi API qua src/services/api-client.ts, không fetch trực tiếp trong component",
+    "Mỗi chức năng nằm trong src/features/<tên>/"
+  ],
+  "protect": [
+    "dist/",
+    ".env"
+  ],
+  "docs": [
+    "00",
+    "01",
+    "02",
+    "03",
+    "04",
+    "09"
+  ],
+  "agents": [
+    "fe-dev",
+    "reviewer",
+    "tester"
+  ],
+  "src": [
+    {
+      "depth": 0,
+      "path": "src/",
+      "note": "Mã nguồn"
+    },
+    {
+      "depth": 1,
+      "path": "app/",
+      "note": "App.tsx, router, providers"
+    },
+    {
+      "depth": 1,
+      "path": "pages/",
+      "note": "Mỗi route 1 trang"
+    },
+    {
+      "depth": 1,
+      "path": "features/",
+      "note": "Gom theo chức năng"
+    },
+    {
+      "depth": 2,
+      "path": "<feature>/",
+      "note": "components/, hooks/, api.ts, types.ts"
+    },
+    {
+      "depth": 1,
+      "path": "components/ui/",
+      "note": "Button, Modal, Table dùng chung"
+    },
+    {
+      "depth": 1,
+      "path": "hooks/",
+      "note": "Hook dùng chung"
+    },
+    {
+      "depth": 1,
+      "path": "services/",
+      "note": "api-client.ts, auth.ts"
+    },
+    {
+      "depth": 1,
+      "path": "lib/",
+      "note": "Hàm tiện ích thuần"
+    },
+    {
+      "depth": 1,
+      "path": "styles/",
+      "note": "Token màu, global.css"
+    },
+    {
+      "depth": 0,
+      "path": "tests/",
+      "note": "Vitest + Testing Library"
+    },
+    {
+      "depth": 0,
+      "path": "public/",
+      "note": "Ảnh, favicon"
+    },
+    {
+      "depth": 0,
+      "path": "vite.config.ts",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": ".env.example",
+      "note": "Biến môi trường mẫu, không chứa giá trị thật"
+    }
+  ]
+}

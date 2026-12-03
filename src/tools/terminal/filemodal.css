@@ -1,0 +1,159 @@
+/* Popup xem file: màu nền, số dòng, chọn dòng theo VS Code Dark+ */
+.fvo {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: rgba(8, 8, 12, 0.62);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2.5vh 2vw;
+}
+.fvm {
+  width: min(1600px, 100%);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #1e1e1e;
+  border: 1px solid #3c3c3c;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+}
+.fvh {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 8px 0 14px;
+  background: #252526;
+  border-bottom: 1px solid #3c3c3c;
+  flex: none;
+  font-size: 13px;
+  color: #cccccc;
+}
+.fvi { display: inline-flex; width: 16px; height: 16px; flex: none; }
+.fvi svg { width: 16px; height: 16px; }
+.fvp { display: flex; min-width: 0; white-space: nowrap; }
+/* Thư mục dài thì cắt phần đầu, giữ tên file */
+.fvd { color: #8b8b8b; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: rtl; }
+.fvd bdi { direction: ltr; }
+.fvp b { color: #e8e8e8; font-weight: 500; flex: none; }
+.fvs { font-size: 11px; padding: 1px 7px; border-radius: 9px; border: 1px solid currentColor; flex: none; }
+.fvs.g-add { color: #73c991; }
+.fvs.g-mod { color: #e2c08d; }
+.fvs.g-del { color: #f14c4c; }
+.fvsp { flex: 1; }
+.fvb {
+  font: inherit;
+  font-size: 12px;
+  color: #cccccc;
+  background: transparent;
+  border: 1px solid #3c3c3c;
+  border-radius: 5px;
+  padding: 3px 9px;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.fvb:hover { background: #2a2d2e; color: #fff; }
+.fvb.on { background: #094771; border-color: #007fd4; color: #fff; }
+.fvx { font-size: 20px; line-height: 1; width: 30px; height: 30px; border-radius: 5px; background: none; border: 0; color: #cccccc; cursor: pointer; }
+.fvx:hover { background: #3c3c3c; color: #fff; }
+
+.fvc { flex: 1; min-height: 0; overflow: auto; background: #1e1e1e; }
+.fvn { margin: 0; padding: 18px; color: #8b8b8b; font-size: 13px; }
+.fvn.err { color: #f14c4c; }
+
+.fvcode {
+  font: 13.5px/20px 'JetBrains Mono', Menlo, Consolas, monospace;
+  font-variant-ligatures: none;
+  color: #d4d4d4;
+  padding: 6px 0 24px;
+  min-width: max-content;
+  tab-size: 4;
+}
+.fvcode.wrap { min-width: 0; }
+.fvl { display: flex; }
+.fvl:hover { background: #2a2d2e66; }
+.fvl.on { background: #264f7840; box-shadow: inset 0 0 0 1px #3a3d41; }
+.fvno {
+  position: sticky;
+  left: 0;
+  flex: none;
+  width: var(--gw);
+  padding-right: 18px;
+  box-sizing: content-box;
+  text-align: right;
+  color: #6e7681;
+  background: inherit;
+  background-color: #1e1e1e;
+  cursor: pointer;
+  user-select: none;
+}
+.fvl.on .fvno, .fvl:hover .fvno { color: #c6c6c6; }
+.fvt { white-space: pre; padding-right: 32px; }
+.fvcode.wrap .fvt { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.fvmore {
+  margin: 12px 0 0 calc(var(--gw) + 18px);
+  font: 12px Inter, sans-serif;
+  color: #3794ff;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.fvmore:hover { text-decoration: underline; }
+.fvc ::selection { background: #264f78; }
+
+.fvf {
+  display: flex;
+  gap: 16px;
+  height: 22px;
+  align-items: center;
+  padding: 0 12px;
+  background: #007acc;
+  color: #fff;
+  font-size: 12px;
+  flex: none;
+}
+
+/* Tab Thay đổi / Nội dung */
+.fvtabs { display: inline-flex; margin-left: 6px; border: 1px solid #3c3c3c; border-radius: 6px; overflow: hidden; flex: none; }
+.fvtabs button { font: inherit; font-size: 12px; color: #a0a0a0; background: none; border: 0; padding: 3px 11px; cursor: pointer; }
+.fvtabs button + button { border-left: 1px solid #3c3c3c; }
+.fvtabs button.on { background: #37373d; color: #fff; }
+.fvtabs button:disabled { opacity: 0.4; cursor: default; }
+.fvnav { display: inline-flex; align-items: center; gap: 4px; margin-right: 4px; font-size: 12px; color: #a0a0a0; flex: none; }
+.fvnav .fvb { padding: 1px 8px; font-size: 14px; }
+.fvb:disabled { opacity: 0.4; pointer-events: none; }
+.fvviewed { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #cccccc; cursor: pointer; white-space: nowrap; padding: 0 4px; }
+.fvviewed input { accent-color: #007fd4; margin: 0; }
+
+/* Diff: màu nền dòng thêm / xoá theo VS Code (diffEditor.inserted/removedLineBackground trên nền #1e1e1e) */
+.fvdiff .fvno { position: static; width: var(--gw); padding: 0 6px 0 0; background: none; cursor: inherit; }
+.fvg {
+  position: sticky;
+  left: 0;
+  display: flex;
+  flex: none;
+  padding-left: 6px;
+  background: #1e1e1e;
+  cursor: pointer;
+  user-select: none;
+  z-index: 1;
+}
+.fvsg { width: 2ch; flex: none; text-align: center; color: #6e7681; margin-right: 6px; }
+.fv-add { background: #373d29; }
+.fv-add .fvg { background: #3f4a2b; }
+.fv-add .fvsg { color: #9bd26a; }
+.fv-del { background: #4b1818; }
+.fv-del .fvg { background: #5a1d1d; }
+.fv-del .fvsg { color: #f48771; }
+.fvdiff .fvl:hover { filter: brightness(1.12); }
+.fvdiff .fvl.fv-same:hover { background: #2a2d2e; filter: none; }
+.fv-hunk { background: #1f2a3a; color: #8fb4e0; font-style: italic; margin: 6px 0 2px; }
+.fv-hunk .fvg { background: #1f2a3a; }
+.fv-note { color: #8b8b8b; font-style: italic; }
+.fvdiff .fvl.on { box-shadow: inset 0 0 0 1px #007fd4; }
+.fvl.flash { animation: fvflash 0.7s ease-out; }
+@keyframes fvflash { from { box-shadow: inset 3px 0 0 #007fd4, inset 0 0 0 1px #007fd4; } to { box-shadow: none; } }

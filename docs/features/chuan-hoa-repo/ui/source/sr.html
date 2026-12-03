@@ -1,0 +1,22 @@
+<div class="tko" id="sro" hidden>
+  <div class="tkm sr-m" role="dialog" aria-label="Chuẩn hoá repo">
+    <div class="tkh">
+      <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h6l2 2h10v10H3z"/><path d="m9 14 2 2 4-4"/></svg>Chuẩn hoá repo</h2>
+      <div class="tkseg" id="srTab"><button data-t="chk" class="on">Kiểm tra repo</button><button data-t="lib">Thư viện cấu trúc</button></div>
+      <button class="tkbtn" id="srRescan" title="Quét lại tất cả repo đã lưu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>Quét lại tất cả</button>
+      <button class="ib" id="srClose" title="Đóng (Esc)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div class="sr-body" id="srChk">
+      <aside class="sr-col sr-repos"><div class="sr-ch">Repo đã lưu <span id="srSum"></span></div><div id="srRepos" class="sr-scroll"></div>
+        <div class="sr-bulk" id="srBulk"></div></aside>
+      <section class="sr-col sr-mid" id="srMid"></section>
+      <aside class="sr-col sr-right" id="srRight"></aside>
+    </div>
+    <div class="sr-body sr-lib" id="srLib" hidden>
+      <aside class="sr-col"><div class="sr-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="srQ" placeholder="Tìm ngôn ngữ, framework…" autocomplete="off"></div><div id="srTpl" class="sr-scroll"></div>
+        <div class="sr-bulk"><button class="tkbtn" id="srNewTpl"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Tạo mẫu riêng từ repo…</button></div></aside>
+      <section class="sr-col sr-mid" id="srTree"></section>
+      <aside class="sr-col sr-right" id="srTplR"></aside>
+    </div>
+  </div>
+</div>

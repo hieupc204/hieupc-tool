@@ -38,6 +38,10 @@ export function createActivityTracker(onChange: (state: ActivityState) => void) 
         onChange('busy');
       }
     },
+    /** Đang có việc chạy hay không, để báo lại cho trang vừa nối lại */
+    isBusy() {
+      return busy;
+    },
     stop() {
       clearInterval(timer);
     },

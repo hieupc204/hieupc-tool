@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process';
-import { lstat, readFile } from 'node:fs/promises';
+import { lstat, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { Router } from 'express';
-import { gitErrorMessage } from './git.ts';
+import { gitErrorMessage, listBranches, switchBranch } from './git.ts';
 import { getSessionCwd, isDirectory } from './terminal.ts';
 
 // Xem lại thay đổi chưa commit của repo mà terminal đang đứng. Chỉ đọc, không sửa gì trong repo.
@@ -71,6 +71,17 @@ async function branchOf(root: string): Promise<string | null> {
   }
 }
 
+/** Số commit đi trước / sau nhánh upstream (origin); null khi nhánh chưa có upstream */
+async function aheadBehindOf(root: string): Promise<{ ahead: number; behind: number } | null> {
+  try {
+    const out = (await git(root, ['rev-list', '--left-right', '--count', 'HEAD...@{upstream}'])).trim();
+    const [ahead, behind] = out.split(/\s+/).map(Number);
+    return Number.isFinite(ahead) && Number.isFinite(behind) ? { ahead, behind } : null;
+  } catch {
+    return null;
+  }
+}
+
 async function versionOf(root: string, file: string): Promise<string> {
   const info = await lstat(path.join(root, file)).catch(() => null);
   return info ? `${info.mtimeMs}:${info.size}` : 'deleted';
@@ -91,11 +102,12 @@ const DIFF_FLAGS = ['--no-ext-diff', '--no-textconv', '--no-color', '--find-rena
 
 async function listChanges(root: string) {
   const base = await baseOf(root);
-  const [branch, nameStatus, numstat, untracked] = await Promise.all([
+  const [branch, nameStatus, numstat, untracked, upstream] = await Promise.all([
     branchOf(root),
     git(root, ['diff', ...DIFF_FLAGS, '--name-status', '-z', base]),
     git(root, ['diff', ...DIFF_FLAGS, '--numstat', '-z', base]),
     git(root, ['ls-files', '--others', '--exclude-standard', '-z']),
+    aheadBehindOf(root),
   ]);
 
   // numstat -z: "thêm\txoá\ttên\0", riêng đổi tên là "thêm\txoá\t\0tên cũ\0tên mới\0"
@@ -136,16 +148,18 @@ async function listChanges(root: string) {
       return { ...entry, additions, deletions, version: await versionOf(root, entry.path) };
     }),
   );
-  return { root, branch, base, files, total: all.length };
+  return { root, branch, base, files, total: all.length, upstream };
 }
 
-async function fileDiff(root: string, file: string, oldPath: string | null): Promise<string> {
+/** context: số dòng không đổi hiện quanh mỗi đoạn thay đổi (mặc định của git là 3; số lớn = cả file) */
+async function fileDiff(root: string, file: string, oldPath: string | null, context = 3): Promise<string> {
+  const flags = [...DIFF_FLAGS, `-U${context}`];
   const untracked = await git(root, ['ls-files', '--others', '--exclude-standard', '-z', '--', file]);
   if (untracked.split('\0').includes(file)) {
     // Thư mục là một repo git khác nằm bên trong: git không liệt kê nội dung bên trong
     if (file.endsWith('/')) return '';
     try {
-      return await git(root, ['diff', ...DIFF_FLAGS, '--no-index', '--', NO_FILE, file], MAX_DIFF_BYTES);
+      return await git(root, ['diff', ...flags, '--no-index', '--', NO_FILE, file], MAX_DIFF_BYTES);
     } catch (err) {
       // --no-index thoát với mã 1 khi có khác biệt, đó là kết quả bình thường
       const { code, stdout } = err as { code?: unknown; stdout?: string };
@@ -154,7 +168,7 @@ async function fileDiff(root: string, file: string, oldPath: string | null): Pro
     }
   }
   const base = await baseOf(root);
-  return git(root, ['diff', ...DIFF_FLAGS, base, '--', ...(oldPath ? [oldPath] : []), file], MAX_DIFF_BYTES);
+  return git(root, ['diff', ...flags, base, '--', ...(oldPath ? [oldPath] : []), file], MAX_DIFF_BYTES);
 }
 
 /** Đường dẫn tương đối nằm trong repo; không cho trỏ ra ngoài bằng .. hay đường dẫn tuyệt đối */
@@ -164,6 +178,76 @@ function isInside(root: string, file: string): boolean {
 }
 
 const asString = (value: unknown) => (typeof value === 'string' && value ? value : null);
+
+const MAX_TREE_ENTRIES = 2000;
+const MAX_VIEW_BYTES = 1024 * 1024;
+
+export interface TreeEntry {
+  name: string;
+  /** Đường dẫn tương đối so với gốc repo, dùng dấu / */
+  path: string;
+  isDir: boolean;
+  /** Bị .gitignore bỏ qua (node_modules, dist…) */
+  ignored: boolean;
+}
+
+/** Những tên trong danh sách bị .gitignore bỏ qua */
+async function ignoredOf(root: string, paths: string[]): Promise<Set<string>> {
+  if (!paths.length) return new Set();
+  const run = () =>
+    new Promise<string>((resolve, reject) => {
+      const child = execFile(
+        'git',
+        ['check-ignore', '-z', '--stdin'],
+        { cwd: root, timeout: 20_000, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } },
+        (err, stdout) => {
+          // Mã 1 = không có file nào bị bỏ qua, vẫn là kết quả bình thường
+          if (err && (err as { code?: unknown }).code !== 1) reject(err);
+          else resolve(stdout);
+        },
+      );
+      child.stdin?.end(paths.join('\0') + '\0');
+    });
+  try {
+    return new Set((await run()).split('\0').filter(Boolean));
+  } catch {
+    return new Set();
+  }
+}
+
+async function listDir(root: string, dir: string) {
+  const entries = await readdir(path.join(root, dir), { withFileTypes: true });
+  const items = await Promise.all(
+    entries
+      .filter((e) => e.name !== '.git')
+      .map(async (e) => {
+        const rel = dir ? `${dir}/${e.name}` : e.name;
+        // Symlink trỏ tới thư mục thì vẫn mở ra được như thư mục
+        const isDir = e.isDirectory() || (e.isSymbolicLink() && (await isDirectory(path.join(root, rel))));
+        return { name: e.name, path: rel, isDir };
+      }),
+  );
+  items.sort((a, b) =>
+    a.isDir !== b.isDir ? (a.isDir ? -1 : 1) : a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }),
+  );
+  const shown = items.slice(0, MAX_TREE_ENTRIES);
+  const ignored = await ignoredOf(
+    root,
+    shown.map((i) => (i.isDir ? `${i.path}/` : i.path)),
+  );
+  const result: TreeEntry[] = shown.map((i) => ({
+    ...i,
+    ignored: ignored.has(i.path) || ignored.has(`${i.path}/`),
+  }));
+  return { entries: result, total: items.length };
+}
+
+/** Gốc repo hợp lệ: đúng là thư mục gốc của một repo git */
+async function isRepoRoot(root: string): Promise<boolean> {
+  if (!(await isDirectory(root))) return false;
+  const top = await repoRoot(root);
+  return top !== null && path.resolve(top) === path.resolve(root);
+}
 
 export function createReviewRouter(): Router {
   const router = Router();
@@ -182,7 +266,7 @@ export function createReviewRouter(): Router {
       return;
     }
     try {
-      res.json(await listChanges(root));
+      res.json({ ...(await listChanges(root)), dir });
     } catch (err) {
       res.status(500).json({ error: gitErrorMessage(err) });
     }
@@ -201,13 +285,120 @@ export function createReviewRouter(): Router {
       return;
     }
     try {
-      res.json({ diff: await fileDiff(root, file, oldPath) });
+      const context = Math.min(Math.max(Math.trunc(Number(req.query.context)) || 3, 0), 1_000_000);
+      res.json({ diff: await fileDiff(root, file, oldPath, context) });
     } catch (err) {
       const tooLarge = (err as { code?: unknown }).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
       res.status(tooLarge ? 413 : 500).json({
         error: tooLarge ? 'Thay đổi quá lớn (trên 2MB) nên không hiển thị ở đây' : gitErrorMessage(err),
       });
     }
+  });
+
+  router.get('/branches', async (req, res) => {
+    const root = asString(req.query.root);
+    if (!root || !(await isRepoRoot(root))) {
+      res.status(400).json({ error: 'Không phải repo git' });
+      return;
+    }
+    try {
+      res.json(await listBranches(root));
+    } catch (err) {
+      res.status(500).json({ error: gitErrorMessage(err) });
+    }
+  });
+
+  // Chuyển sang nhánh khác (hoặc tạo nhánh mới từ commit hiện tại)
+  router.post('/switch', async (req, res) => {
+    const { root, branch, mode } = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof root !== 'string' || typeof branch !== 'string' || !(await isRepoRoot(root))) {
+      res.status(400).json({ error: 'Thiếu repo hoặc tên nhánh' });
+      return;
+    }
+    const how = mode === 'remote' || mode === 'create' ? mode : 'local';
+    try {
+      await switchBranch(root, branch.trim(), how);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // Liệt kê một thư mục trong repo (?dir rỗng = gốc repo), dùng cho cây thư mục
+  router.get('/tree', async (req, res) => {
+    const root = asString(req.query.root);
+    const dir = asString(req.query.dir) ?? '';
+    if (!root || (dir && !isInside(root, dir))) {
+      res.status(400).json({ error: 'Thiếu hoặc sai đường dẫn thư mục' });
+      return;
+    }
+    if (!(await isRepoRoot(root))) {
+      res.status(400).json({ error: 'Không phải repo git' });
+      return;
+    }
+    try {
+      res.json(await listDir(root, dir));
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      res.status(code === 'ENOENT' || code === 'ENOTDIR' ? 404 : 500).json({
+        error: code === 'ENOENT' || code === 'ENOTDIR' ? 'Thư mục không còn nữa' : 'Không đọc được thư mục',
+      });
+    }
+  });
+
+  // Nội dung một file trong repo, để xem nhanh (chỉ đọc)
+  router.get('/content', async (req, res) => {
+    const root = asString(req.query.root);
+    const file = asString(req.query.file);
+    if (!root || !file || !isInside(root, file)) {
+      res.status(400).json({ error: 'Thiếu hoặc sai đường dẫn file' });
+      return;
+    }
+    if (!(await isRepoRoot(root))) {
+      res.status(400).json({ error: 'Không phải repo git' });
+      return;
+    }
+    // Bản ở commit gốc của diff (HEAD), để tô màu phần bị xoá trong popup diff
+    if (req.query.rev === 'base') {
+      const oldPath = asString(req.query.oldPath);
+      const target = oldPath && isInside(root, oldPath) ? oldPath : file;
+      try {
+        const text = await git(root, ['show', `${await baseOf(root)}:${target}`], MAX_VIEW_BYTES);
+        if (text.slice(0, 8000).includes('\0')) res.json({ kind: 'note', text: 'File nhị phân, không hiện được nội dung' });
+        else res.json({ kind: 'text', text });
+      } catch {
+        res.json({ kind: 'note', text: 'Không có bản cũ của file này' });
+      }
+      return;
+    }
+    const full = path.join(root, file);
+    const info = await lstat(full).catch(() => null);
+    if (!info) {
+      res.status(404).json({ error: 'File không còn nữa' });
+      return;
+    }
+    if (info.isSymbolicLink()) {
+      res.json({ kind: 'note', text: 'Đây là symlink, không hiện nội dung' });
+      return;
+    }
+    if (!info.isFile()) {
+      res.status(400).json({ error: 'Không phải file' });
+      return;
+    }
+    if (info.size > MAX_VIEW_BYTES) {
+      res.json({ kind: 'note', text: 'File lớn hơn 1MB, không hiện ở đây' });
+      return;
+    }
+    const content = await readFile(full).catch(() => null);
+    if (!content) {
+      res.status(500).json({ error: 'Không đọc được file' });
+      return;
+    }
+    if (content.subarray(0, 8000).includes(0)) {
+      res.json({ kind: 'note', text: 'File nhị phân, không hiện được nội dung' });
+      return;
+    }
+    res.json({ kind: 'text', text: content.toString('utf8') });
   });
 
   return router;

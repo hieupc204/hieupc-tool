@@ -7,7 +7,7 @@ import { Router } from 'express';
 import { addWorktree, getGitInfo, removeWorktree } from './git.ts';
 import { getSessionCwd, isDirectory } from './terminal.ts';
 
-interface Repo {
+export interface Repo {
   id: string;
   name: string;
   path: string;
@@ -16,7 +16,7 @@ interface Repo {
 // Danh sách repo đã lưu nằm trong data/repos.json (không đưa vào git)
 const DATA_FILE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../data/repos.json');
 
-async function readRepos(): Promise<Repo[]> {
+export async function readRepos(): Promise<Repo[]> {
   try {
     const parsed = JSON.parse(await readFile(DATA_FILE, 'utf8'));
     return Array.isArray(parsed) ? parsed : [];
@@ -48,7 +48,7 @@ async function withStatus(repos: Repo[]) {
 /** Thêm thông tin đọc từ ổ đĩa: thư mục còn không, có phải repo git không, các worktree phụ. */
 async function describe(repo: Repo) {
   const exists = await isDirectory(repo.path);
-  const gitInfo = exists ? await getGitInfo(repo.path) : { isGit: false, worktrees: [] };
+  const gitInfo = exists ? await getGitInfo(repo.path) : { isGit: false, branch: null, worktrees: [] };
   return { ...repo, exists, ...gitInfo };
 }
 

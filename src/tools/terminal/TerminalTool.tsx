@@ -1,4 +1,28 @@
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Fireworks } from '../../components/Fireworks.tsx';
+import type { ToolProps } from '../index.ts';
+import {
+  type AgentState,
+  agentApi,
+  agentDot,
+  agentLabel,
+  DOT_LABELS,
+  type DotState,
+  isAgentActive,
+  type TurnRecord,
+  type Usage,
+} from './agent.ts';
+import { AskBox } from './AgentView.tsx';
+import { pickFireworksText } from './fireworks.ts';
+import { logApi, type LogSessionSummary } from './log/api.ts';
+import { LogView } from './log/LogView.tsx';
+import { fetchUsage } from './report/data.ts';
+import { ReportView } from './report/ReportView.tsx';
+import { stdApi, type ScanResult } from './std/api.ts';
+import { type StdTab, StdView } from './std/StdView.tsx';
+import { fmtTokens } from './log/api.ts';
+import { MiniProgress } from './MiniProgress.tsx';
 import {
   loadNotifyEnabled,
   notificationsSupported,
@@ -8,11 +32,58 @@ import {
 } from './notifications.ts';
 import { RepoPanel, worktreeTitle } from './RepoPanel.tsx';
 import { type Repo, reposApi, type Worktree } from './repos.ts';
-import { ReviewPanel } from './ReviewPanel.tsx';
+import { type PanelView, RightPanel } from './RightPanel.tsx';
+import { StatusBar } from './StatusBar.tsx';
+import {
+  CURSOR_STYLES,
+  type CursorStyle,
+  FONT_SIZES,
+  LINE_HEIGHTS,
+  MOD,
+  SCROLLBACKS,
+  TerminalSettings,
+  USAGE_WARNS,
+} from './TerminalSettings.tsx';
 import { type AttentionReason, type SessionStatus, type Slot, TerminalView } from './TerminalView.tsx';
-import { ThemePicker } from './ThemePicker.tsx';
 import { loadTheme, saveTheme, type TerminalTheme } from './themes.ts';
 import { useReview } from './useReview.ts';
+
+/** Ghi nhớ nhỏ trong trình duyệt (panel đang mở view nào, cỡ chữ…); lỗi thì dùng mặc định */
+function loadPref<T>(key: string, fallback: T, valid: (value: unknown) => boolean): T {
+  try {
+    const raw = localStorage.getItem(key);
+    const value = raw === null ? null : JSON.parse(raw);
+    return valid(value) ? (value as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function savePref(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Không lưu được thì lần sau mở lại như mặc định
+  }
+}
+
+/** useState có ghi nhớ vào localStorage */
+function usePref<T>(key: string, fallback: T, valid: (value: unknown) => boolean) {
+  const [value, setValue] = useState<T>(() => loadPref(key, fallback, valid));
+  const set = useCallback(
+    (next: T) => {
+      setValue(next);
+      savePref(key, next);
+    },
+    [key],
+  );
+  return [value, set] as const;
+}
+
+const PANEL_VIEWS: PanelView[] = ['agent', 'changes', 'files'];
+
+/** Tab có việc đang chạy: theo output terminal, hoặc agent chưa xong lượt */
+const isBusy = (s: { busy?: boolean; agent?: AgentState | null }) => Boolean(s.busy) || isAgentActive(s.agent);
 
 interface Session {
   id: number;
@@ -26,8 +97,14 @@ interface Session {
   busy?: boolean;
   /** Có việc vừa xong hoặc đang chờ, mà người dùng chưa nhìn tới tab này */
   attention?: boolean;
+  /** Agent (Claude Code) trong tab, dựng từ hook; không lưu khi tải lại trang (server gửi lại) */
+  agent?: AgentState | null;
+  /** Lịch sử tiến trình của tab (server gửi kèm trạng thái agent) */
+  agentHistory?: TurnRecord[];
   /** Tab thuộc ô nào khi chia đôi: 0 = trái, 1 = phải. Tab ở bên nào thì luôn hiện ở bên đó. */
   side: PaneIndex;
+  /** Lệnh chạy ngay khi shell mới sẵn sàng (vd. `claude --resume <id>` từ Log phiên); chạy xong thì bỏ */
+  startCommand?: string;
 }
 
 /** Tab đang được chọn của mỗi ô: [trái, phải]. null = ô đó chưa có tab nào. */
@@ -64,27 +141,82 @@ function withoutSession(layout: Layout, id: number): Layout {
   return { sessions, shown, split, focusedPane };
 }
 
+// Lưu bố cục tab (kèm id phiên phía server) để tải lại trang, khoá máy mở lại… vẫn mở lại đủ
+// các tab và nối vào đúng shell đang chạy.
+const LAYOUT_KEY = 'web-tool.terminal.layout';
+
+const DEFAULT_LAYOUT: Layout = {
+  sessions: [{ id: 1, title: 'Terminal 1', status: 'connecting', side: 0 }],
+  shown: [1, null],
+  split: false,
+  focusedPane: 0,
+};
+
+const RESTORE_KEY = 'web-tool.terminal.restore';
+
+function loadLayout(): Layout {
+  // Cài đặt › Chung › Khôi phục phiên trước đang tắt: mở một terminal mới
+  if (!loadPref(RESTORE_KEY, true, (v) => typeof v === 'boolean')) return DEFAULT_LAYOUT;
+  try {
+    const raw = JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? 'null') as Layout | null;
+    if (!raw || !Array.isArray(raw.sessions) || !Array.isArray(raw.shown)) return DEFAULT_LAYOUT;
+    const sessions: Session[] = raw.sessions
+      .filter((s) => Number.isInteger(s.id) && typeof s.title === 'string' && (s.side === 0 || s.side === 1))
+      .map(({ id, title, cwd, serverId, side }) => ({ id, title, cwd, serverId, side, status: 'connecting' }));
+    const ids = new Set(sessions.map((s) => s.id));
+    const pick = (id: unknown, side: PaneIndex) =>
+      typeof id === 'number' && ids.has(id) ? id : (sessions.find((s) => s.side === side)?.id ?? null);
+    const shown: Panes = [pick(raw.shown[0], 0), pick(raw.shown[1], 1)];
+    if (shown[0] === null && sessions.length > 0) return DEFAULT_LAYOUT;
+    return {
+      sessions,
+      shown,
+      split: Boolean(raw.split) && shown[1] !== null,
+      focusedPane: raw.focusedPane === 1 && shown[1] !== null ? 1 : 0,
+    };
+  } catch {
+    return DEFAULT_LAYOUT;
+  }
+}
+
+function saveLayout(layout: Layout): void {
+  try {
+    const sessions = layout.sessions.map(({ id, title, cwd, serverId, side }) => ({ id, title, cwd, serverId, side }));
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ ...layout, sessions }));
+  } catch {
+    // Không lưu được thì tải lại trang sẽ mở terminal mới như trước
+  }
+}
+
 // Màn hình hẹp: bảng repo nổi đè lên terminal thay vì chiếm chỗ bên cạnh
-const isNarrowScreen = () => window.matchMedia('(max-width: 640px)').matches;
+const isNarrowScreen = () => window.matchMedia('(max-width: 900px)').matches;
 
 const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-const pathsWhere = (sessions: Session[], test: (s: Session) => boolean | undefined) =>
-  new Set(sessions.filter((s) => s.cwd && test(s)).map((s) => s.cwd!));
 
-export function TerminalTool({ active }: { active: boolean }) {
-  const nextId = useRef(2);
-  const [sessions, setSessions] = useState<Session[]>([
-    { id: 1, title: 'Terminal 1', status: 'connecting', side: 0 },
+export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebarOpen }: ToolProps) {
+  const [initialLayout] = useState(loadLayout);
+  const nextId = useRef(Math.max(1, ...initialLayout.sessions.map((s) => s.id)) + 1);
+  const [sessions, setSessions] = useState<Session[]>(initialLayout.sessions);
+  const [shown, setShown] = useState<Panes>(initialLayout.shown);
+  const [isSplit, setIsSplit] = useState(initialLayout.split);
+  const [focusedPane, setFocusedPane] = useState<PaneIndex>(initialLayout.focusedPane);
+
+  // Chỉ lưu khi những gì cần để mở lại thay đổi (không lưu theo trạng thái busy/attention)
+  const layoutKey = JSON.stringify([
+    sessions.map(({ id, title, cwd, serverId, side }) => [id, title, cwd, serverId, side]),
+    shown,
+    isSplit,
+    focusedPane,
   ]);
-  const [shown, setShown] = useState<Panes>([1, null]);
-  const [isSplit, setIsSplit] = useState(false);
-  const [focusedPane, setFocusedPane] = useState<PaneIndex>(0);
-  const [theme, setTheme] = useState(loadTheme);
+  useEffect(() => {
+    saveLayout({ sessions, shown, split: isSplit, focusedPane });
+  }, [layoutKey]);
+  const [savedTheme, setSavedTheme] = useState(loadTheme);
+  const theme = savedTheme;
   const [repos, setRepos] = useState<Repo[]>([]);
   const [home, setHome] = useState('');
   const [repoError, setRepoError] = useState<string | null>(null);
-  const [repoPanelOpen, setRepoPanelOpen] = useState(() => !isNarrowScreen());
   const [notifyEnabled, setNotifyEnabled] = useState(loadNotifyEnabled);
   const [notifyBlocked, setNotifyBlocked] = useState(
     () => notificationsSupported && Notification.permission === 'denied',
@@ -94,16 +226,61 @@ export function TerminalTool({ active }: { active: boolean }) {
   const activeId = shown[focusedPane] ?? shown[0];
   const activeSession = sessions.find((s) => s.id === activeId);
 
+  /** Panel phải: view đang mở (Agent / Thay đổi / Cây thư mục) và có đang thu gọn thành dải hẹp không */
+  const [panelView, setPanelView] = usePref<PanelView>('web-tool.panel.view', 'agent', (v) =>
+    PANEL_VIEWS.includes(v as PanelView),
+  );
+  const [panelCollapsed, setPanelCollapsed] = usePref('web-tool.panel.collapsed', false, (v) => typeof v === 'boolean');
+  const [fontSize, setFontSize] = usePref('web-tool.terminal.font-size', 12.5, (v) => FONT_SIZES.includes(v as number));
+  const [lineHeight, setLineHeight] = usePref('web-tool.terminal.line-height', 1.2, (v) =>
+    LINE_HEIGHTS.includes(v as number),
+  );
+  const [restoreTabs, setRestoreTabs] = usePref(RESTORE_KEY, true, (v) => typeof v === 'boolean');
+  const [cursorStyle, setCursorStyle] = usePref<CursorStyle>('web-tool.terminal.cursor', 'block', (v) =>
+    CURSOR_STYLES.includes(v as CursorStyle),
+  );
+  const [cursorBlink, setCursorBlink] = usePref('web-tool.terminal.cursor-blink', true, (v) => typeof v === 'boolean');
+  const [scrollback, setScrollback] = usePref('web-tool.terminal.scrollback', 5000, (v) =>
+    SCROLLBACKS.includes(v as number),
+  );
+  const [showUsage, setShowUsage] = usePref('web-tool.usage.status-bar', true, (v) => typeof v === 'boolean');
+  const [usageWarn, setUsageWarn] = usePref('web-tool.usage.warn', 80, (v) => USAGE_WARNS.includes(v as number));
+  /** Mức sử dụng gói Claude (từ status line của Claude Code), đọc lại mỗi phút */
+  const [usage, setUsage] = useState<Usage | null>(null);
+  /** Modal Cài đặt: null = đóng, hoặc mục đang mở */
+  const [settingsOpen, setSettingsOpen] = useState<string | null>(null);
+  /** Màn Log phiên đang mở; số phiên hôm nay hiện ở nút sidebar */
+  const [logOpen, setLogOpen] = useState(false);
+  const [logToday, setLogToday] = useState<number | null>(null);
+  /** Màn Báo cáo token đang mở; token hôm nay hiện ở nút sidebar */
+  const [reportOpen, setReportOpen] = useState(false);
+  const [tokensToday, setTokensToday] = useState<number | null>(null);
+  /** Màn Chuẩn hoá repo: repo chọn sẵn và tab; điểm x/10 từng repo hiện ở sidebar */
+  const [stdOpen, setStdOpen] = useState<{ repo: string | null; tab: StdTab } | null>(null);
+  const [stdScores, setStdScores] = useState<Map<string, number>>(new Map());
+  const applyStdResults = useCallback((list: ScanResult[]) => {
+    setStdScores(new Map(list.filter((r) => !r.error).map((r) => [r.repo, r.score])));
+  }, []);
+  /** Số lần bấm Dừng theo tab: tăng lên là terminal gửi Esc */
+  const [keysOut, setKeysOut] = useState<Record<number, { seq: number; data: string }>>({});
+  /** Gửi phím vào terminal của tab đang chọn */
+  const sendKeys = (data: string) => {
+    if (activeId == null) return;
+    setKeysOut((prev) => ({ ...prev, [activeId]: { seq: (prev[activeId]?.seq ?? 0) + 1, data } }));
+  };
+  const reviewOpen = !panelCollapsed && panelView !== 'agent';
+  const openAgentPanel = () => {
+    setPanelView('agent');
+    setPanelCollapsed(false);
+  };
   // Thay đổi chưa commit của repo mà tab đang chọn đang đứng; agent chạy xong thì đọc lại ngay
-  const [reviewOpen, setReviewOpen] = useState(false);
   const review = useReview(
     { sessionId: activeSession?.serverId, path: activeSession?.cwd },
     active,
     reviewOpen,
-    Boolean(activeSession?.busy),
+    Boolean(activeSession && isBusy(activeSession)),
   );
   const reviewResult = activeSession ? review.result : { root: null };
-  const changeCount = reviewResult?.root ? reviewResult.total : 0;
   /** Các tab đang hiện trên màn hình: chia đôi thì mỗi ô một tab, không thì chỉ tab đang chọn */
   const visibleIds = isSplit ? shown : [activeId];
 
@@ -132,7 +309,7 @@ export function TerminalTool({ active }: { active: boolean }) {
   }, []);
 
   const changeTheme = (next: TerminalTheme) => {
-    setTheme(next);
+    setSavedTheme(next);
     saveTheme(next);
   };
 
@@ -148,7 +325,7 @@ export function TerminalTool({ active }: { active: boolean }) {
     setFocusedPane(session.side);
   };
 
-  const addSession = (init?: Pick<Session, 'title' | 'cwd'>, side: PaneIndex = focusedPane) => {
+  const addSession = (init?: Pick<Session, 'title' | 'cwd' | 'startCommand'>, side: PaneIndex = focusedPane) => {
     const id = nextId.current++;
     setSessions((prev) => [...prev, { title: `Terminal ${id}`, ...init, id, status: 'connecting', side }]);
     setShown((prev) => {
@@ -193,11 +370,98 @@ export function TerminalTool({ active }: { active: boolean }) {
     if (!session || session.attention) return;
     patchSession(id, { attention: true });
     if (!latest.current.notifyEnabled) return;
-    const title = reason === 'done' ? `${session.title}: đã chạy xong` : `${session.title}: cần bạn xem`;
+    const title =
+      reason === 'done'
+        ? `${session.title}: đã chạy xong`
+        : reason === 'waiting'
+          ? `${session.title}: agent đang chờ bạn`
+          : `${session.title}: cần bạn xem`;
     showNotification(title, text || session.cwd || '', `web-tool-terminal-${id}`, () => {
       window.focus();
       showSession(id);
     });
+  };
+
+  // Số phiên Claude Code hôm nay cho nút Log phiên ở sidebar
+  useEffect(() => {
+    if (!active) return;
+    const load = () =>
+      void logApi
+        .list()
+        .then((r) => setLogToday(r.todayCount))
+        .catch(() => {});
+    const loadTokens = () =>
+      void fetchUsage()
+        .then((r) => setTokensToday(r.todayTokens))
+        .catch(() => {});
+    load();
+    loadTokens();
+    const timer = setInterval(() => {
+      load();
+      loadTokens();
+    }, 60_000);
+    return () => clearInterval(timer);
+  }, [active, logOpen, reportOpen]);
+
+  // Điểm cấu trúc vibe của các repo đã lưu (server cache theo HEAD + trạng thái, quét lại khi repo đổi)
+  const repoKey = repos.map((r) => r.path).join('\n');
+  useEffect(() => {
+    if (!active || stdOpen || !repoKey) return;
+    const load = () =>
+      void stdApi
+        .repos()
+        .then((r) => applyStdResults(r.repos))
+        .catch(() => {});
+    load();
+    const timer = setInterval(load, 5 * 60_000);
+    return () => clearInterval(timer);
+  }, [active, stdOpen, repoKey, applyStdResults]);
+  const stdNeedFix = [...stdScores.values()].filter((s) => s < 10).length;
+
+  // Chuẩn hoá repo › Nhờ Claude viết từ code: tab mới ở repo, chạy claude với lời nhắc
+  const askClaude = (repo: string, prompt: string) => {
+    const name = repos.find((r) => r.path === repo)?.name ?? repo.split('/').pop() ?? repo;
+    addSession({ title: name, cwd: repo, startCommand: `claude '${prompt.replace(/'/g, `'\\''`)}'` });
+  };
+
+  // Chuẩn hoá repo › Mở repo ở bảng Cây thư mục: dùng tab đang ở repo đó, chưa có thì mở tab mới
+  const openRepoTree = (repo: string) => {
+    const found = sessions.find((s) => s.cwd === repo);
+    if (found) showSession(found.id);
+    else addSession({ title: repos.find((r) => r.path === repo)?.name ?? repo.split('/').pop() ?? repo, cwd: repo });
+    setPanelView('files');
+    setPanelCollapsed(false);
+  };
+
+  // Log phiên › Mở lại trong terminal: tab mới ở thư mục của phiên, chạy claude --resume
+  const resumeSession = (s: LogSessionSummary) => {
+    setLogOpen(false);
+    addSession({ title: s.repoName, cwd: s.cwd || undefined, startCommand: `claude --resume ${s.id}` });
+  };
+
+  // Trạng thái agent đổi: agent hỏi / xin quyền hoặc xong lượt thì báo ngay, không chờ terminal im lặng
+  const [fireworks, setFireworks] = useState({ n: 0, text: '' });
+  const handleAgent = (id: number, agent: AgentState | null, history?: TurnRecord[]) => {
+    const prev = latest.current.sessions.find((s) => s.id === id)?.agent;
+    // Xong lượt có làm việc thật (không phải bị ngắt, không phải chỉ trả lời câu hỏi): bắn pháo hoa,
+    // ghép chữ theo tình huống. Đọc cài đặt mới nhất lúc bắn để sửa trong Cài đặt là có tác dụng ngay.
+    if (agent?.status === 'done' && isAgentActive(prev) && (agent.toolCount > 0 || agent.todos.length > 0)) {
+      void agentApi
+        .settings()
+        .then((s) => s.fireworks)
+        .catch(() => null)
+        .then((fw) => {
+          if (fw && !fw.enabled) return;
+          const text = fw ? pickFireworksText(agent, fw) : '';
+          setFireworks((prevFw) => ({ n: prevFw.n + 1, text }));
+        });
+    }
+    patchSession(id, { agent, agentHistory: history ?? agent?.history ?? [] });
+    if (agent?.status === 'waiting' && prev?.status !== 'waiting') {
+      handleAttention(id, 'waiting', agent.waitingFor ?? undefined);
+    } else if (agent?.status === 'done' && isAgentActive(prev)) {
+      handleAttention(id, 'done');
+    }
   };
 
   // Nhìn tới tab nào thì tắt dấu báo của tab đó
@@ -219,6 +483,54 @@ export function TerminalTool({ active }: { active: boolean }) {
   useEffect(() => {
     document.title = attentionCount > 0 ? `(${attentionCount}) Web Tool` : 'Web Tool';
   }, [attentionCount]);
+
+  useEffect(() => {
+    if (!active) return;
+    let stop = false;
+    const load = () =>
+      agentApi
+        .usage()
+        .then((r) => !stop && setUsage((prev) => (JSON.stringify(prev) === JSON.stringify(r.usage) ? prev : r.usage)))
+        .catch(() => {});
+    load();
+    const timer = setInterval(load, 60_000);
+    return () => {
+      stop = true;
+      clearInterval(timer);
+    };
+  }, [active]);
+
+  // Phiên vượt ngưỡng cảnh báo: báo một lần cho mỗi phiên 5 giờ
+  useEffect(() => {
+    const session = usage?.fiveHour;
+    if (!session || !usageWarn || session.usedPercent < usageWarn || !notifyEnabled) return;
+    const key = `${session.resetsAt}:${usageWarn}`;
+    if (loadPref('web-tool.usage.warned', '', (v) => typeof v === 'string') === key) return;
+    savePref('web-tool.usage.warned', key);
+    showNotification(
+      `Đã dùng ${Math.round(session.usedPercent)}% phiên Claude`,
+      session.resetsAt ? `Làm mới lúc ${new Date(session.resetsAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}` : '',
+      'web-tool-usage',
+      () => window.focus(),
+    );
+  }, [usage, usageWarn, notifyEnabled]);
+
+  // ⌘, mở Cài đặt · ⌘J thu gọn/mở panel phải (bắt trước terminal)
+  const shortcuts = useRef({ active, panelCollapsed, setPanelCollapsed });
+  shortcuts.current = { active, panelCollapsed, setPanelCollapsed };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!shortcuts.current.active || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key !== ',' && key !== 'j') return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (key === ',') setSettingsOpen((open) => open ?? 'appearance');
+      else shortcuts.current.setPanelCollapsed(!shortcuts.current.panelCollapsed);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
 
   const toggleNotify = async () => {
     if (notifyEnabled) {
@@ -249,19 +561,7 @@ export function TerminalTool({ active }: { active: boolean }) {
     const existing = open.find((s) => s.attention) ?? open[0];
     if (existing && !forceNew) showSession(existing.id);
     else addSession({ title, cwd: path });
-    if (isNarrowScreen()) setRepoPanelOpen(false);
-  };
-
-  const saveCurrentDir = async () => {
-    if (!activeSession?.serverId) return;
-    try {
-      const { repo, created } = await reposApi.add({ sessionId: activeSession.serverId });
-      mergeRepo(repo);
-      patchSession(activeSession.id, { title: repo.name, cwd: repo.path });
-      setRepoError(created ? null : `“${repo.name}” đã có trong danh sách.`);
-    } catch (err) {
-      setRepoError(errorMessage(err));
-    }
+    if (isNarrowScreen()) onSidebarOpen(false);
   };
 
   const addRepoByPath = async (path: string) => {
@@ -310,11 +610,31 @@ export function TerminalTool({ active }: { active: boolean }) {
     }
   };
 
-  const dotClass = (session: Session) => {
-    if (session.status !== 'open') return `is-${session.status}`;
-    if (session.attention) return 'is-attention';
-    return session.busy ? 'is-busy' : 'is-open';
+  /** Một nguồn trạng thái cho mỗi tab: chấm ở tab, repo, status bar, panel đều đọc từ đây */
+  const dotOf = (session: Session): DotState => {
+    if (session.status !== 'open') return 'idle';
+    // Có agent thì theo agent: Claude Code vẫn vẽ lại màn hình sau khi xong lượt, nếu đoán theo output
+    // thì tab cứ "đang chạy" (tím) trong khi panel đã báo xong (xanh)
+    if (session.agent) return agentDot(session.agent);
+    if (session.busy) return 'run';
+    return session.attention ? 'ok' : 'idle';
   };
+
+  /** Trạng thái theo thư mục cho danh sách repo: tab nào cần chú ý nhất thì lấy tab đó */
+  const RANK: Record<DotState, number> = { wait: 5, error: 4, run: 3, ok: 2, stop: 1, idle: 0 };
+  const repoStates = new Map<string, DotState>();
+  for (const session of sessions) {
+    if (!session.cwd) continue;
+    const dot = dotOf(session);
+    const prev = repoStates.get(session.cwd);
+    if (!prev || RANK[dot] > RANK[prev]) repoStates.set(session.cwd, dot);
+  }
+  const activeDot: DotState = activeSession ? dotOf(activeSession) : 'idle';
+  const activeDotLabel = activeSession?.agent
+    ? agentLabel(activeSession.agent)
+    : activeDot === 'run'
+      ? 'Đang chạy'
+      : DOT_LABELS[activeDot];
 
   const slotOf = (id: number): Slot => {
     if (!isSplit) return id === activeId ? 'full' : null;
@@ -332,11 +652,6 @@ export function TerminalTool({ active }: { active: boolean }) {
       .filter(Boolean)
       .join(' ');
 
-  const notifyTitle = notifyBlocked
-    ? 'Trình duyệt đang chặn thông báo của trang này. Hãy cho phép trong cài đặt trang rồi bấm lại.'
-    : notifyEnabled
-      ? 'Đang bật thông báo khi terminal chạy xong. Bấm để tắt.'
-      : 'Bật thông báo của trình duyệt khi terminal chạy xong';
   const splitTitle = isSplit
     ? 'Bỏ chia đôi (các tab bên phải vẫn còn, chia lại là về đúng chỗ cũ)'
     : shown[1] !== null
@@ -354,8 +669,8 @@ export function TerminalTool({ active }: { active: boolean }) {
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => showSession(session.id)}
         >
-          <span className={`status-dot ${dotClass(session)}`} />
-          {session.title}
+          <i className={`dot d-${dotOf(session)}`} />
+          <span className="tab-title">{session.title}</span>
           <button
             className="tab-close"
             title="Đóng phiên"
@@ -378,56 +693,6 @@ export function TerminalTool({ active }: { active: boolean }) {
     </div>
   );
 
-  const cramped = isSplit && reviewOpen;
-
-  // Các nút bên phải thanh tab; khi chia đôi thì nằm cuối dải tab của ô phải
-  const barControls = (
-    <>
-      <div className="tabs-spacer" />
-      <button
-        className={`bar-button review-toggle${reviewOpen ? ' is-on' : ''}`}
-        title={reviewOpen ? 'Đóng bảng thay đổi' : 'Xem các file thay đổi chưa commit'}
-        aria-label={reviewOpen ? 'Đóng bảng thay đổi' : 'Xem các file thay đổi chưa commit'}
-        aria-pressed={reviewOpen}
-        onClick={() => setReviewOpen((open) => !open)}
-      >
-        <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-          <rect x="2.7" y="1.7" width="10.6" height="12.6" rx="2" />
-          <path d="M8 4.5v4M6 6.5h4M6 11.2h4" />
-        </svg>
-        {changeCount > 0 && <span className="review-badge">{changeCount}</span>}
-      </button>
-      <button
-        className={`bar-button${isSplit ? ' is-on' : ''}`}
-        title={splitTitle}
-        aria-label={splitTitle}
-        aria-pressed={isSplit}
-        onClick={toggleSplit}
-      >
-        <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-          <rect x="1.7" y="2.7" width="12.6" height="10.6" rx="2" />
-          <path d="M8 2.7v10.6" />
-        </svg>
-      </button>
-      {/* Vừa chia đôi vừa mở bảng thay đổi thì rất chật: tạm ẩn hai nút cài đặt ít dùng, nhường chỗ cho tab */}
-      {!cramped && notificationsSupported && (
-        <button
-          className={`notify-toggle${notifyEnabled ? ' is-on' : ''}${notifyBlocked ? ' is-blocked' : ''}`}
-          title={notifyTitle}
-          aria-label={notifyTitle}
-          aria-pressed={notifyEnabled}
-          onClick={toggleNotify}
-        >
-          <svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true">
-            <path d="M8 1.5a4.5 4.5 0 0 0-4.5 4.5v2.3L2.2 10.6a.75.75 0 0 0 .65 1.15h10.3a.75.75 0 0 0 .65-1.15L12.5 8.3V6A4.5 4.5 0 0 0 8 1.5ZM6.3 13a1.75 1.75 0 0 0 3.4 0H6.3Z" />
-          </svg>
-          <span className="notify-label">{notifyEnabled ? 'Thông báo: bật' : 'Thông báo: tắt'}</span>
-        </button>
-      )}
-      {!cramped && <ThemePicker value={theme} onChange={changeTheme} />}
-    </>
-  );
-
   return (
     <div
       className="terminal-tool"
@@ -440,52 +705,166 @@ export function TerminalTool({ active }: { active: boolean }) {
         } as CSSProperties
       }
     >
-      {repoPanelOpen && <div className="repo-backdrop" onClick={() => setRepoPanelOpen(false)} />}
-      <RepoPanel
-        hidden={!repoPanelOpen}
-        repos={repos}
-        home={home}
-        activePath={activeSession?.cwd}
-        busyPaths={pathsWhere(sessions, (s) => s.busy && s.status === 'open')}
-        attentionPaths={pathsWhere(sessions, (s) => s.attention)}
-        canSaveCurrent={Boolean(activeSession?.serverId) && activeSession?.status === 'open'}
-        error={repoError}
-        onOpen={openPath}
-        onSaveCurrent={saveCurrentDir}
-        onAddPath={addRepoByPath}
-        onRemove={removeRepo}
-        onCreateWorktree={createWorktree}
-        onRemoveWorktree={removeWorktree}
-      />
+      {/* Danh sách repo là menu con của mục Terminal ở sidebar */}
+      {navSlot &&
+        createPortal(
+          <RepoPanel
+            repos={repos}
+            home={home}
+            activePath={activeSession?.cwd}
+            states={repoStates}
+            error={repoError}
+            onOpen={openPath}
+            onAddPath={addRepoByPath}
+            onRemove={removeRepo}
+            onCreateWorktree={createWorktree}
+            onRemoveWorktree={removeWorktree}
+            scores={stdScores}
+            onStd={(path) => setStdOpen({ repo: path, tab: 'chk' })}
+          />,
+          navSlot,
+        )}
+      {/* Nút Log phiên và Cài đặt ở đáy sidebar */}
+      {footSlot &&
+        createPortal(
+          <>
+          <button
+            className={`sbtn${stdOpen ? ' on' : ''}`}
+            title="Kiểm tra và chuẩn hoá cấu trúc vibe code (CLAUDE.md, .claude/, docs/) của các repo đã lưu"
+            onClick={() => setStdOpen({ repo: activeSession?.cwd ?? null, tab: 'chk' })}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M3 7h6l2 2h10v10H3z" />
+              <path d="m9 14 2 2 4-4" />
+            </svg>
+            <span>Chuẩn hoá repo</span>
+            {stdNeedFix > 0 && <span className="tkb sr-need">{stdNeedFix} cần sửa</span>}
+          </button>
+          <button
+            className={`sbtn${logOpen ? ' on' : ''}`}
+            title="Log input → output của từng phiên Claude Code theo repo"
+            onClick={() => setLogOpen(true)}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
+            </svg>
+            <span>Log phiên</span>
+            {logToday != null && <span className="tkb">{logToday} hôm nay</span>}
+          </button>
+          <button
+            className={`sbtn${reportOpen ? ' on' : ''}`}
+            title="Báo cáo token theo ngày, tháng, năm và theo repo"
+            onClick={() => setReportOpen(true)}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
+            </svg>
+            <span>Báo cáo token</span>
+            {tokensToday != null && <span className="tkb">{fmtTokens(tokensToday)} hôm nay</span>}
+          </button>
+          <button
+            className={`sbtn${settingsOpen ? ' on' : ''}`}
+            title={`Cài đặt (${MOD},)`}
+            onClick={() => setSettingsOpen('appearance')}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+            </svg>
+            <span>Cài đặt</span>
+            <span className="sbadge">
+              {notifyEnabled ? '🔔' : '🔕'} · {savedTheme.name}
+            </span>
+          </button>
+          </>,
+          footSlot,
+        )}
+      {stdOpen && (
+        <StdView
+          home={home}
+          activePath={activeSession?.cwd}
+          initialRepo={stdOpen.repo}
+          initialTab={stdOpen.tab}
+          onClose={() => setStdOpen(null)}
+          onAskClaude={askClaude}
+          onResults={applyStdResults}
+          onOpenRepo={openRepoTree}
+        />
+      )}
+      {logOpen && (
+        <LogView
+          onClose={() => setLogOpen(false)}
+          onResume={resumeSession}
+          onOpenReport={() => {
+            setLogOpen(false);
+            setReportOpen(true);
+          }}
+        />
+      )}
+      {reportOpen && (
+        <ReportView
+          onClose={() => setReportOpen(false)}
+          onOpenLog={() => {
+            setReportOpen(false);
+            setLogOpen(true);
+          }}
+        />
+      )}
+      {settingsOpen && (
+        <TerminalSettings
+          initial={settingsOpen}
+          onClose={() => setSettingsOpen(null)}
+          theme={savedTheme}
+          onTheme={changeTheme}
+          fontSize={fontSize}
+          onFontSize={setFontSize}
+          lineHeight={lineHeight}
+          onLineHeight={setLineHeight}
+          notifySupported={notificationsSupported}
+          notifyEnabled={notifyEnabled}
+          notifyBlocked={notifyBlocked}
+          onToggleNotify={() => void toggleNotify()}
+          repos={repos}
+          home={home}
+          onRemoveRepo={(repo) => void removeRepo(repo)}
+          restoreTabs={restoreTabs}
+          onRestoreTabs={setRestoreTabs}
+          showUsage={showUsage}
+          onShowUsage={setShowUsage}
+          usageWarn={usageWarn}
+          onUsageWarn={setUsageWarn}
+          cursorStyle={cursorStyle}
+          onCursorStyle={setCursorStyle}
+          cursorBlink={cursorBlink}
+          onCursorBlink={setCursorBlink}
+          scrollback={scrollback}
+          onScrollback={setScrollback}
+        />
+      )}
       <div className="terminal-main">
-        <div className={`tabs${reviewOpen ? ' is-compact' : ''}`}>
+        <div className="tabs">
           <div className="tab-group">
             <button
-              className={`repo-toggle${attentionCount > 0 && !repoPanelOpen ? ' has-attention' : ''}`}
-              title={repoPanelOpen ? 'Ẩn bảng repo' : 'Hiện bảng repo'}
-              aria-label={repoPanelOpen ? 'Ẩn bảng repo' : 'Hiện bảng repo'}
-              aria-pressed={repoPanelOpen}
-              onClick={() => setRepoPanelOpen((open) => !open)}
+              className={`ib side-toggle${attentionCount > 0 && !sidebarOpen ? ' has-attention' : ''}`}
+              title={`${sidebarOpen ? 'Ẩn sidebar' : 'Hiện sidebar (menu và repo đã lưu)'} (${MOD}B)`}
+              aria-label={sidebarOpen ? 'Ẩn sidebar' : 'Hiện sidebar'}
+              aria-pressed={sidebarOpen}
+              onClick={() => onSidebarOpen(!sidebarOpen)}
             >
-              <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-                <rect x="1.7" y="2.7" width="12.6" height="10.6" rx="2" />
-                <path d="M6 2.7v10.6" />
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="2" />
+                <path d="M9 4v16" />
               </svg>
             </button>
             {tabStrip(isSplit ? sessions.filter((s) => s.side === 0) : sessions, isSplit ? 0 : undefined)}
-            {!isSplit && barControls}
           </div>
-          {isSplit && (
-            <div className="tab-group">
-              {tabStrip(sessions.filter((s) => s.side === 1), 1)}
-              {barControls}
-            </div>
-          )}
+          {isSplit && <div className="tab-group">{tabStrip(sessions.filter((s) => s.side === 1), 1)}</div>}
         </div>
+        <MiniProgress agent={activeSession?.agent ?? null} onOpen={openAgentPanel} />
         <div className={`terminal-body${isSplit ? ` is-split focus-${focusedPane === 0 ? 'left' : 'right'}` : ''}`}>
           {sessions.length === 0 && (
             <div className="empty">
-              <button className="primary" onClick={() => addSession()}>
+              <button className="btn2 primary" onClick={() => addSession()}>
                 Mở terminal mới
               </button>
             </div>
@@ -496,24 +875,66 @@ export function TerminalTool({ active }: { active: boolean }) {
               slot={active ? slotOf(session.id) : null}
               focused={active && session.id === activeId}
               theme={theme}
+              fontSize={fontSize}
+              lineHeight={lineHeight}
+              cursorStyle={cursorStyle}
+              cursorBlink={cursorBlink}
+              scrollback={scrollback}
+              sendKeys={keysOut[session.id]}
+              onUsage={(next) => setUsage((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next))}
               cwd={session.cwd}
+              resumeId={session.serverId}
               onFocus={() => setFocusedPane(session.side)}
               onStatus={(status) => patchSession(session.id, { status })}
               onReady={(serverId) => patchSession(session.id, { serverId })}
+              startCommand={session.startCommand}
+              onStarted={() => patchSession(session.id, { startCommand: undefined })}
               onBusy={(busy) => patchSession(session.id, { busy })}
               onAttention={(reason, text) => handleAttention(session.id, reason, text)}
+              onAgent={(agent, history) => handleAgent(session.id, agent, history)}
             />
           ))}
         </div>
+        {activeSession?.agent?.status === 'waiting' && (
+          <AskBox key={activeSession.id} agent={activeSession.agent} onSend={sendKeys} compact />
+        )}
+        {activeSession && (
+          <StatusBar
+            result={reviewResult}
+            cwd={activeSession.cwd}
+            home={home}
+            onSwitched={() => void review.refresh()}
+            agent={activeSession.agent ?? null}
+            dot={activeDot}
+            onOpenAgent={openAgentPanel}
+            usage={showUsage ? usage : null}
+            onOpenUsage={() => setSettingsOpen('usage')}
+          />
+        )}
       </div>
-      {reviewOpen && (
-        <ReviewPanel
-          result={reviewResult}
-          error={review.error}
-          onRefresh={() => void review.refresh()}
-          onClose={() => setReviewOpen(false)}
-        />
-      )}
+      <RightPanel
+        view={panelView}
+        onViewChange={setPanelView}
+        collapsed={panelCollapsed}
+        onCollapsedChange={setPanelCollapsed}
+        agent={activeSession?.agent ?? null}
+        dot={activeDot}
+        dotLabel={activeDotLabel}
+        onSend={sendKeys}
+        history={activeSession?.agentHistory ?? []}
+        onClearHistory={() => {
+          const serverId = activeSession?.serverId;
+          if (serverId) void agentApi.clearHistory(serverId).catch(() => {});
+        }}
+        theme={theme}
+        result={reviewResult}
+        error={review.error}
+        onRefresh={() => void review.refresh()}
+        split={isSplit}
+        splitTitle={splitTitle}
+        onToggleSplit={toggleSplit}
+      />
+      <Fireworks trigger={fireworks.n} text={fireworks.text} />
     </div>
   );
 }

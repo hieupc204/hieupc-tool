@@ -1,0 +1,4 @@
+#!/bin/sh
+# Báo sang bước mới trong kế hoạch đã khai bằng wt-plan (hook của web-tool đọc lệnh này).
+[ $# -eq 0 ] && { echo 'Cách dùng: wt-step <số bước> | wt-step done' >&2; exit 1; }
+if [ "$1" = done ]; then echo "Đã đánh dấu xong tất cả các bước."; else echo "Đang ở bước $1."; fi

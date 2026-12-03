@@ -1,0 +1,30 @@
+services:
+  web-tool:
+    build: .
+    image: web-tool
+    container_name: web-tool
+    # Tên máy trên prompt; lấy từ file .env (xem README), không có thì là web-tool
+    hostname: ${WEB_TOOL_HOSTNAME:-web-tool}
+    restart: unless-stopped
+    # Chỉ mở trên loopback của máy: tool này cho toàn quyền shell, không được lộ ra mạng.
+    # Server kiểm tra Host/Origin phải là localhost, nên mở bằng http://localhost:3001
+    ports:
+      - "127.0.0.1:${WEB_TOOL_PORT:-3001}:3001"
+    environment:
+      # Tên người dùng trên prompt; lấy từ .env, không có thì theo user đang chạy docker compose
+      WEB_TOOL_USER: ${WEB_TOOL_USER:-${USER:-}}
+      # Terminal mới mở ở home (~), giống máy thật; trong home có lối tắt tới thư mục code này
+      WORKSPACE: ${WORKSPACE:-/Volumes/HIEUPC-DATA/Project}
+    volumes:
+      # Danh sách repo đã lưu
+      - ./data:/app/data
+      # Gắn thư mục code vào ĐÚNG đường dẫn như trên máy, để đường dẫn repo đã lưu vẫn dùng được
+      - ${WORKSPACE:-/Volumes/HIEUPC-DATA/Project}:${WORKSPACE:-/Volumes/HIEUPC-DATA/Project}
+      # Dùng chung cấu hình git và khoá SSH của máy (chỉ đọc)
+      - ${HOME}/.gitconfig:/home/node/.gitconfig:ro
+      - ${HOME}/.ssh:/home/node/.ssh:ro
+      # Đăng nhập và cấu hình của Claude Code trong container (giữ lại khi build lại)
+      - claude-config:/home/node/.claude
+
+volumes:
+  claude-config:

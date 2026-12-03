@@ -1,0 +1,88 @@
+{
+  "id": "nest",
+  "name": "NestJS",
+  "cat": "be",
+  "lang": "TypeScript",
+  "ver": "NestJS 11",
+  "ab": "Ns",
+  "color": "#e0234e",
+  "detect": {
+    "files": [
+      "package.json"
+    ],
+    "deps": [
+      "@nestjs/core"
+    ]
+  },
+  "detectLabel": "package.json có @nestjs/core",
+  "cmd": {
+    "dev": "npm run start:dev",
+    "build": "npm run build",
+    "test": "npm test",
+    "lint": "npm run lint"
+  },
+  "rules": [
+    "Mỗi chức năng là 1 module: controller, service, dto, entity",
+    "Validate bằng class-validator trong DTO",
+    "Không truy cập repository từ controller"
+  ],
+  "protect": [
+    "dist/",
+    ".env"
+  ],
+  "docs": [
+    "00",
+    "01",
+    "02",
+    "03",
+    "05",
+    "09"
+  ],
+  "agents": [
+    "be-dev",
+    "reviewer",
+    "tester"
+  ],
+  "src": [
+    {
+      "depth": 0,
+      "path": "src/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "modules/",
+      "note": ""
+    },
+    {
+      "depth": 2,
+      "path": "<module>/",
+      "note": "*.controller.ts, *.service.ts, *.module.ts, dto/, entities/"
+    },
+    {
+      "depth": 1,
+      "path": "common/",
+      "note": "guard, interceptor, filter, decorator"
+    },
+    {
+      "depth": 1,
+      "path": "config/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "main.ts",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": "test/",
+      "note": "e2e"
+    },
+    {
+      "depth": 0,
+      "path": "nest-cli.json",
+      "note": ""
+    }
+  ]
+}

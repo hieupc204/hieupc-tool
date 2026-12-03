@@ -1,0 +1,100 @@
+{
+  "id": "go",
+  "name": "Go (REST API)",
+  "cat": "be",
+  "lang": "Go",
+  "ver": "Go 1.23",
+  "ab": "Go",
+  "color": "#00add8",
+  "detect": {
+    "files": [
+      "go.mod"
+    ]
+  },
+  "detectLabel": "go.mod",
+  "cmd": {
+    "dev": "go run ./cmd/api",
+    "build": "go build ./...",
+    "test": "go test ./...",
+    "lint": "golangci-lint run"
+  },
+  "rules": [
+    "Code nội bộ để trong internal/, chỉ thứ dùng lại mới vào pkg/",
+    "Truyền context.Context làm tham số đầu",
+    "Trả lỗi bằng fmt.Errorf(\"...: %w\", err), không panic"
+  ],
+  "protect": [
+    "bin/",
+    ".env"
+  ],
+  "docs": [
+    "00",
+    "01",
+    "02",
+    "03",
+    "05",
+    "09"
+  ],
+  "agents": [
+    "be-dev",
+    "reviewer",
+    "tester"
+  ],
+  "src": [
+    {
+      "depth": 0,
+      "path": "cmd/api/",
+      "note": "main.go"
+    },
+    {
+      "depth": 0,
+      "path": "internal/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "handler/",
+      "note": "HTTP"
+    },
+    {
+      "depth": 1,
+      "path": "service/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "repository/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "model/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "config/",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": "pkg/",
+      "note": "Thư viện dùng lại được"
+    },
+    {
+      "depth": 0,
+      "path": "migrations/",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": "go.mod",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": "Makefile",
+      "note": "dev, test, lint"
+    }
+  ]
+}

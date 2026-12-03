@@ -1,0 +1,108 @@
+{
+  "id": "node",
+  "name": "Node.js + Express",
+  "cat": "be",
+  "lang": "TypeScript",
+  "ver": "Node 22 · Express 5",
+  "ab": "Ex",
+  "color": "#8cc84b",
+  "detect": {
+    "files": [
+      "package.json"
+    ],
+    "deps": [
+      "express"
+    ]
+  },
+  "detectLabel": "package.json có express",
+  "cmd": {
+    "dev": "npm run dev",
+    "build": "npm run build",
+    "test": "npm test",
+    "lint": "npm run lint"
+  },
+  "rules": [
+    "Route → controller → service → repository, không gọi DB trong controller",
+    "Validate request bằng zod ở middleware",
+    "Lỗi ném AppError, xử lý tập trung ở errorHandler"
+  ],
+  "protect": [
+    "dist/",
+    ".env"
+  ],
+  "docs": [
+    "00",
+    "01",
+    "02",
+    "03",
+    "05",
+    "09"
+  ],
+  "agents": [
+    "be-dev",
+    "reviewer",
+    "tester"
+  ],
+  "src": [
+    {
+      "depth": 0,
+      "path": "src/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "routes/",
+      "note": "Khai báo URL"
+    },
+    {
+      "depth": 1,
+      "path": "controllers/",
+      "note": "Nhận request, trả response"
+    },
+    {
+      "depth": 1,
+      "path": "services/",
+      "note": "Nghiệp vụ"
+    },
+    {
+      "depth": 1,
+      "path": "repositories/",
+      "note": "Truy vấn DB"
+    },
+    {
+      "depth": 1,
+      "path": "models/",
+      "note": "Kiểu dữ liệu, schema"
+    },
+    {
+      "depth": 1,
+      "path": "middlewares/",
+      "note": "auth, validate, errorHandler"
+    },
+    {
+      "depth": 1,
+      "path": "config/",
+      "note": "Đọc env"
+    },
+    {
+      "depth": 1,
+      "path": "app.ts",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "server.ts",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": "tests/",
+      "note": "Jest + Supertest"
+    },
+    {
+      "depth": 0,
+      "path": ".env.example",
+      "note": ""
+    }
+  ]
+}

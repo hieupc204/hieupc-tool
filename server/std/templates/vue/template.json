@@ -1,0 +1,98 @@
+{
+  "id": "vue",
+  "name": "Vue 3 + Vite",
+  "cat": "fe",
+  "lang": "TypeScript",
+  "ver": "Vue 3.5 · Pinia",
+  "ab": "V",
+  "color": "#42b883",
+  "detect": {
+    "files": [
+      "package.json"
+    ],
+    "deps": [
+      "vue"
+    ]
+  },
+  "detectLabel": "package.json có vue",
+  "cmd": {
+    "dev": "npm run dev",
+    "build": "npm run build",
+    "test": "npx vitest run",
+    "lint": "npm run lint"
+  },
+  "rules": [
+    "Dùng <script setup> + Composition API",
+    "State chung để trong stores/ (Pinia)",
+    "Gọi API qua services/"
+  ],
+  "protect": [
+    "dist/",
+    ".env"
+  ],
+  "docs": [
+    "00",
+    "01",
+    "02",
+    "03",
+    "04",
+    "09"
+  ],
+  "agents": [
+    "fe-dev",
+    "reviewer",
+    "tester"
+  ],
+  "src": [
+    {
+      "depth": 0,
+      "path": "src/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "views/",
+      "note": "Mỗi route 1 view"
+    },
+    {
+      "depth": 1,
+      "path": "components/",
+      "note": "Component dùng chung"
+    },
+    {
+      "depth": 1,
+      "path": "composables/",
+      "note": "useXxx()"
+    },
+    {
+      "depth": 1,
+      "path": "stores/",
+      "note": "Pinia store"
+    },
+    {
+      "depth": 1,
+      "path": "router/",
+      "note": "index.ts"
+    },
+    {
+      "depth": 1,
+      "path": "services/",
+      "note": "Gọi API"
+    },
+    {
+      "depth": 1,
+      "path": "assets/",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": "tests/",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": "vite.config.ts",
+      "note": ""
+    }
+  ]
+}

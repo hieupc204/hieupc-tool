@@ -1,0 +1,103 @@
+{
+  "id": "fastapi",
+  "name": "Python FastAPI",
+  "cat": "be",
+  "lang": "Python",
+  "ver": "Python 3.12 · FastAPI",
+  "ab": "Fa",
+  "color": "#05998b",
+  "detect": {
+    "files": [
+      "pyproject.toml"
+    ],
+    "contains": {
+      "pyproject.toml": "fastapi"
+    }
+  },
+  "detectLabel": "pyproject.toml có fastapi",
+  "cmd": {
+    "dev": "uvicorn app.main:app --reload",
+    "build": "—",
+    "test": "pytest",
+    "lint": "ruff check . && mypy app"
+  },
+  "rules": [
+    "Router mỏng, nghiệp vụ trong services/",
+    "Schema Pydantic tách khỏi model SQLAlchemy",
+    "Migration bằng alembic revision --autogenerate"
+  ],
+  "protect": [
+    "__pycache__/",
+    ".env"
+  ],
+  "docs": [
+    "00",
+    "01",
+    "02",
+    "03",
+    "05",
+    "09"
+  ],
+  "agents": [
+    "be-dev",
+    "reviewer",
+    "tester"
+  ],
+  "src": [
+    {
+      "depth": 0,
+      "path": "app/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "main.py",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "api/v1/routers/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "core/",
+      "note": "config.py, security.py"
+    },
+    {
+      "depth": 1,
+      "path": "models/",
+      "note": "SQLAlchemy"
+    },
+    {
+      "depth": 1,
+      "path": "schemas/",
+      "note": "Pydantic"
+    },
+    {
+      "depth": 1,
+      "path": "services/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "db/",
+      "note": "session.py"
+    },
+    {
+      "depth": 0,
+      "path": "alembic/",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": "tests/",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": "pyproject.toml",
+      "note": ""
+    }
+  ]
+}

@@ -34,6 +34,14 @@ function theme(
 }
 
 export const themes: TerminalTheme[] = [
+  // Theme của bản thiết kế mới: nền tím xám khớp với giao diện
+  theme(
+    'calamity',
+    'Calamity',
+    { background: '#211f26', foreground: '#e4e2ea', cursor: '#e4e2ea', selection: '#3a3466' },
+    ['#2a2832', '#e06c75', '#98c379', '#e5c07b', '#61afef', '#c678dd', '#56b6c2', '#c9c6d3'],
+    ['#66626f', '#f2555a', '#b5e08f', '#f0c674', '#8fb8ff', '#d7a2ef', '#7fd3dd', '#ffffff'],
+  ),
   theme(
     'midnight',
     'Midnight',
@@ -99,12 +107,70 @@ export const themes: TerminalTheme[] = [
   ),
 ];
 
+/** Độ sáng cảm nhận của nền (0–1), để chia theme sáng / tối. */
+export function isLightTheme(theme: TerminalTheme): boolean {
+  const hex = theme.colors.background.replace('#', '');
+  const [r, g, b] = [0, 2, 4].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255);
+  return 0.299 * r + 0.587 * g + 0.114 * b > 0.5;
+}
+
+let libraryPromise: Promise<TerminalTheme[]> | null = null;
+
+/**
+ * Thư viện ~900 theme từ iTerm2-Color-Schemes (MIT), tạo bằng scripts/import-themes.mjs.
+ * Tách thành file riêng và chỉ tải khi mở bảng chọn để trang mở nhanh.
+ */
+export function loadThemeLibrary(): Promise<TerminalTheme[]> {
+  libraryPromise ??= import('./theme-library.json')
+    .then((mod) => {
+      const used = new Set<string>();
+      return mod.default.themes.map((row) => {
+        const [name, background, foreground, cursor, selection, ...ansi] = row;
+        const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'theme';
+        let id = `lib:${slug}`;
+        for (let n = 2; used.has(id); n++) id = `lib:${slug}-${n}`;
+        used.add(id);
+        return theme(
+          id,
+          name,
+          { background, foreground, cursor, selection },
+          ansi.slice(0, 8) as Ansi,
+          ansi.slice(8, 16) as Ansi,
+        );
+      });
+    })
+    .catch((err) => {
+      libraryPromise = null; // lần mở sau thử tải lại
+      throw err;
+    });
+  return libraryPromise;
+}
+
+// Lưu cả bảng màu (không chỉ id) để theme lấy từ thư viện vẫn áp dụng ngay khi mở trang,
+// không phải chờ tải thư viện.
 const STORAGE_KEY = 'web-tool.terminal.theme';
+
+function parseStored(raw: string | null): TerminalTheme | null {
+  if (!raw) return null;
+  const builtin = themes.find((t) => t.id === raw); // dạng cũ: chỉ lưu id
+  if (builtin) return builtin;
+  try {
+    const value = JSON.parse(raw) as Partial<TerminalTheme>;
+    const known = themes.find((t) => t.id === value.id);
+    if (known) return known;
+    const c = value.colors;
+    if (typeof value.id === 'string' && typeof value.name === 'string' && c && typeof c.background === 'string' && typeof c.foreground === 'string') {
+      return { id: value.id, name: value.name, colors: c };
+    }
+  } catch {
+    // Dữ liệu hỏng thì dùng theme mặc định
+  }
+  return null;
+}
 
 export function loadTheme(): TerminalTheme {
   try {
-    const id = localStorage.getItem(STORAGE_KEY);
-    return themes.find((t) => t.id === id) ?? themes[0];
+    return parseStored(localStorage.getItem(STORAGE_KEY)) ?? themes[0];
   } catch {
     return themes[0];
   }
@@ -112,7 +178,7 @@ export function loadTheme(): TerminalTheme {
 
 export function saveTheme(theme: TerminalTheme): void {
   try {
-    localStorage.setItem(STORAGE_KEY, theme.id);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(theme));
   } catch {
     // Không lưu được (vd. chế độ riêng tư) thì chỉ áp dụng cho phiên hiện tại
   }

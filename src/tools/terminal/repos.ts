@@ -5,6 +5,8 @@ export interface Repo {
   /** Thư mục còn tồn tại trên máy hay không */
   exists: boolean;
   isGit: boolean;
+  /** Nhánh đang đứng của thư mục chính; null = không phải git hoặc detached */
+  branch?: string | null;
   /** Các worktree phụ: thư mục riêng trên nhánh riêng của cùng repo */
   worktrees: Worktree[];
 }

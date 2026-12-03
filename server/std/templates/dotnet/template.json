@@ -1,0 +1,99 @@
+{
+  "id": "dotnet",
+  "name": "ASP.NET Core Web API",
+  "cat": "be",
+  "lang": "C#",
+  "ver": ".NET 8 · Clean Architecture",
+  "ab": ".N",
+  "color": "#8b7cf6",
+  "detect": {
+    "files": [
+      "*.csproj"
+    ],
+    "contains": {
+      "*.csproj": "Microsoft.NET.Sdk.Web"
+    }
+  },
+  "detectLabel": "*.csproj có Microsoft.NET.Sdk.Web",
+  "cmd": {
+    "dev": "dotnet run --project src/App.Api",
+    "build": "dotnet build",
+    "test": "dotnet test",
+    "lint": "dotnet format --verify-no-changes"
+  },
+  "rules": [
+    "Controller chỉ gọi service ở Application, không gọi DbContext trực tiếp",
+    "Mỗi tầng 1 project: Api → Application → Domain ← Infrastructure",
+    "Migration EF Core tạo bằng dotnet ef, không sửa tay file đã chạy"
+  ],
+  "protect": [
+    "bin/",
+    "obj/",
+    ".env"
+  ],
+  "docs": [
+    "00",
+    "01",
+    "02",
+    "03",
+    "05",
+    "09"
+  ],
+  "agents": [
+    "be-dev",
+    "reviewer",
+    "tester"
+  ],
+  "src": [
+    {
+      "depth": 0,
+      "path": "App.sln",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": "src/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "App.Api/",
+      "note": "Controllers/, Program.cs, appsettings.json"
+    },
+    {
+      "depth": 1,
+      "path": "App.Application/",
+      "note": "Services/, DTOs/, Interfaces/, Validators/"
+    },
+    {
+      "depth": 1,
+      "path": "App.Domain/",
+      "note": "Entities/, Enums/, không phụ thuộc gì"
+    },
+    {
+      "depth": 1,
+      "path": "App.Infrastructure/",
+      "note": "Data/DbContext, Repositories/, Migrations/"
+    },
+    {
+      "depth": 0,
+      "path": "tests/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "App.UnitTests/",
+      "note": "xUnit"
+    },
+    {
+      "depth": 1,
+      "path": "App.IntegrationTests/",
+      "note": "WebApplicationFactory"
+    },
+    {
+      "depth": 0,
+      "path": "Directory.Build.props",
+      "note": "Phiên bản, analyzer dùng chung"
+    }
+  ]
+}

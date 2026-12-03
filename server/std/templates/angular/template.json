@@ -1,0 +1,90 @@
+{
+  "id": "angular",
+  "name": "Angular",
+  "cat": "fe",
+  "lang": "TypeScript",
+  "ver": "Angular 19 · standalone",
+  "ab": "A",
+  "color": "#e2405f",
+  "detect": {
+    "files": [
+      "angular.json"
+    ]
+  },
+  "detectLabel": "angular.json",
+  "cmd": {
+    "dev": "ng serve",
+    "build": "ng build",
+    "test": "ng test --watch=false",
+    "lint": "ng lint"
+  },
+  "rules": [
+    "Dùng standalone component, không tạo NgModule mới",
+    "Service gọi API để trong core/ hoặc features/<f>/data-access",
+    "Dùng signal cho state cục bộ"
+  ],
+  "protect": [
+    "dist/",
+    ".env"
+  ],
+  "docs": [
+    "00",
+    "01",
+    "02",
+    "03",
+    "04",
+    "09"
+  ],
+  "agents": [
+    "fe-dev",
+    "reviewer",
+    "tester"
+  ],
+  "src": [
+    {
+      "depth": 0,
+      "path": "src/app/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "core/",
+      "note": "Service toàn cục, interceptor, guard"
+    },
+    {
+      "depth": 1,
+      "path": "shared/",
+      "note": "Component, pipe, directive dùng chung"
+    },
+    {
+      "depth": 1,
+      "path": "features/",
+      "note": "Mỗi chức năng 1 thư mục"
+    },
+    {
+      "depth": 2,
+      "path": "<feature>/",
+      "note": "pages/, ui/, data-access/"
+    },
+    {
+      "depth": 1,
+      "path": "app.routes.ts",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "app.config.ts",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": "src/environments/",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": "angular.json",
+      "note": ""
+    }
+  ]
+}

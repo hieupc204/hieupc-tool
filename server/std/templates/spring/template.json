@@ -1,0 +1,114 @@
+{
+  "id": "spring",
+  "name": "Java Spring Boot",
+  "cat": "be",
+  "lang": "Java",
+  "ver": "Spring Boot 3 · Java 21",
+  "ab": "Sp",
+  "color": "#6db33f",
+  "detect": {
+    "files": [
+      "pom.xml",
+      "build.gradle"
+    ],
+    "contains": {
+      "pom.xml": "spring-boot"
+    }
+  },
+  "detectLabel": "pom.xml hoặc build.gradle có spring-boot",
+  "cmd": {
+    "dev": "./mvnw spring-boot:run",
+    "build": "./mvnw package -DskipTests",
+    "test": "./mvnw test",
+    "lint": "./mvnw spotless:check"
+  },
+  "rules": [
+    "controller → service → repository, DTO tách khỏi entity",
+    "Migration bằng Flyway trong db/migration",
+    "Cấu hình theo profile application-<env>.yml"
+  ],
+  "protect": [
+    "target/",
+    ".env"
+  ],
+  "docs": [
+    "00",
+    "01",
+    "02",
+    "03",
+    "05",
+    "09"
+  ],
+  "agents": [
+    "be-dev",
+    "reviewer",
+    "tester"
+  ],
+  "src": [
+    {
+      "depth": 0,
+      "path": "src/main/java/com/acme/app/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "controller/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "service/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "repository/",
+      "note": "Spring Data JPA"
+    },
+    {
+      "depth": 1,
+      "path": "entity/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "dto/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "config/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "exception/",
+      "note": "@ControllerAdvice"
+    },
+    {
+      "depth": 0,
+      "path": "src/main/resources/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "application.yml",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "db/migration/",
+      "note": "Flyway V1__init.sql"
+    },
+    {
+      "depth": 0,
+      "path": "src/test/java/",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": "pom.xml",
+      "note": ""
+    }
+  ]
+}

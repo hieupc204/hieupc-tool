@@ -1,0 +1,75 @@
+{
+  "id": "django",
+  "name": "Python Django",
+  "cat": "be",
+  "lang": "Python",
+  "ver": "Django 5 · DRF",
+  "ab": "Dj",
+  "color": "#2ba977",
+  "detect": {
+    "files": [
+      "manage.py"
+    ]
+  },
+  "detectLabel": "manage.py",
+  "cmd": {
+    "dev": "python manage.py runserver",
+    "build": "—",
+    "test": "python manage.py test",
+    "lint": "ruff check ."
+  },
+  "rules": [
+    "Mỗi chức năng 1 app trong apps/",
+    "Logic nghiệp vụ trong services.py, không nhồi vào views",
+    "Không sửa migration đã chạy, tạo migration mới"
+  ],
+  "protect": [
+    "staticfiles/",
+    ".env"
+  ],
+  "docs": [
+    "00",
+    "01",
+    "02",
+    "03",
+    "05",
+    "09"
+  ],
+  "agents": [
+    "be-dev",
+    "reviewer",
+    "tester"
+  ],
+  "src": [
+    {
+      "depth": 0,
+      "path": "config/",
+      "note": "settings/, urls.py, wsgi.py"
+    },
+    {
+      "depth": 0,
+      "path": "apps/",
+      "note": ""
+    },
+    {
+      "depth": 1,
+      "path": "<app>/",
+      "note": "models.py, views.py, serializers.py, services.py, urls.py, tests/"
+    },
+    {
+      "depth": 0,
+      "path": "templates/",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": "manage.py",
+      "note": ""
+    },
+    {
+      "depth": 0,
+      "path": "requirements.txt",
+      "note": ""
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Khai báo các bước của việc đang làm cho pipeline của web-tool. Hook của web-tool đọc lệnh này;
+# bản thân lệnh chỉ in lại để agent biết đã ghi nhận. Tuỳ chọn -t "Tên việc" đặt tên ngắn cho cả việc.
+if [ "$1" = "-t" ] || [ "$1" = "--title" ]; then shift 2; fi
+[ $# -eq 0 ] && { echo 'Cách dùng: wt-plan [-t "Tên việc"] "Bước 1" "Bước 2" …' >&2; exit 1; }
+echo "Đã ghi kế hoạch $# bước. Bước 1 đang làm; dùng wt-step <số> khi sang bước mới, wt-step done khi xong hết."

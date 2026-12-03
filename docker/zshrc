@@ -1,0 +1,33 @@
+# Cấu hình zsh cho terminal trong container
+
+# Lịch sử lệnh
+HISTFILE=~/.zsh_history
+HISTSIZE=10000
+SAVEHIST=10000
+setopt SHARE_HISTORY HIST_IGNORE_DUPS
+
+# Gõ tên thư mục là cd, Tab để gợi ý
+setopt AUTO_CD
+autoload -Uz compinit && compinit -u
+zstyle ':completion:*' matcher-list 'm:{a-z}={A-Z}'
+
+# Phím Home/End/Delete và lên/xuống tìm lịch sử theo phần đã gõ
+bindkey -e
+bindkey '^[[H' beginning-of-line
+bindkey '^[[F' end-of-line
+bindkey '^[[3~' delete-char
+autoload -Uz up-line-or-beginning-search down-line-or-beginning-search
+zle -N up-line-or-beginning-search
+zle -N down-line-or-beginning-search
+bindkey '^[[A' up-line-or-beginning-search
+bindkey '^[[B' down-line-or-beginning-search
+
+# Màu cho ls/grep
+alias ls='ls --color=auto'
+alias ll='ls -lah --color=auto'
+alias grep='grep --color=auto'
+
+# Prompt giống zsh mặc định của macOS:  hieupc@PHAMs-MacBook-Pro-2 web-tool %
+# Tên máy (%m) là hostname của container, đặt theo WEB_TOOL_HOSTNAME trong docker-compose
+# Tên người dùng lấy từ máy (WEB_TOOL_USER, do docker-compose truyền vào), không có thì dùng user của container
+PROMPT="${WEB_TOOL_USER:-%n}@%m %1~ %# "
