@@ -3,7 +3,7 @@ import { lstat, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { Router } from 'express';
-import { gitErrorMessage, listBranches, switchBranch } from './git.ts';
+import { gitErrorMessage, listBranches, switchBranch, syncBranch } from './git.ts';
 import { getSessionCwd, isDirectory } from './terminal.ts';
 
 // Xem lại thay đổi chưa commit của repo mà terminal đang đứng. Chỉ đọc, không sửa gì trong repo.
@@ -319,6 +319,24 @@ export function createReviewRouter(): Router {
     try {
       await switchBranch(root, branch.trim(), how);
       res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  // Đẩy / kéo / lấy mới nhánh đang đứng với origin (người dùng bấm tay ở thanh trạng thái)
+  router.post('/sync', async (req, res) => {
+    const { root, action } = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof root !== 'string' || !(await isRepoRoot(root))) {
+      res.status(400).json({ error: 'Không phải repo git' });
+      return;
+    }
+    if (action !== 'push' && action !== 'pull' && action !== 'fetch') {
+      res.status(400).json({ error: 'Thao tác không hợp lệ' });
+      return;
+    }
+    try {
+      res.json({ ok: true, output: await syncBranch(root, action) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
     }

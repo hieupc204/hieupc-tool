@@ -582,6 +582,13 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
     }
   };
 
+  // Clone xong: thêm vào danh sách và mở terminal ở đó
+  const onRepoCloned = (repo: Repo, created: boolean) => {
+    mergeRepo(repo);
+    setRepoError(created ? null : `“${repo.name}” đã có trong danh sách.`);
+    openPath(repo.path, repo.name, false);
+  };
+
   const removeRepo = async (repo: Repo) => {
     try {
       await reposApi.remove(repo.id);
@@ -641,6 +648,19 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
     : activeDot === 'run'
       ? 'Đang chạy'
       : DOT_LABELS[activeDot];
+
+  // Dải thu gọn bên phải: các tab có agent, cần chú ý (chờ, lỗi, đang chạy) xếp trước
+  const stripAgents = sessions
+    .filter((s) => s.status === 'open' && s.agent)
+    .map((s) => ({ session: s, dot: dotOf(s) }))
+    .sort((a, b) => RANK[b.dot] - RANK[a.dot])
+    .map(({ session, dot }) => ({
+      id: session.id,
+      title: session.title,
+      dot,
+      label: agentLabel(session.agent!),
+      active: session.id === activeSession?.id,
+    }));
 
   const slotOf = (id: number): Slot => {
     if (!isSplit) return id === activeId ? 'full' : null;
@@ -722,6 +742,7 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
             error={repoError}
             onOpen={openPath}
             onAddPath={addRepoByPath}
+            onCloned={onRepoCloned}
             onRemove={removeRepo}
             onCreateWorktree={createWorktree}
             onRemoveWorktree={removeWorktree}
@@ -927,6 +948,8 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
         agent={activeSession?.agent ?? null}
         dot={activeDot}
         dotLabel={activeDotLabel}
+        agents={stripAgents}
+        onPickAgent={showSession}
         onSend={sendKeys}
         history={activeSession?.agentHistory ?? []}
         onClearHistory={() => {

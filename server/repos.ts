@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Router } from 'express';
+import { CloneError, cloneRepo } from './clone.ts';
 import { addWorktree, getGitInfo, removeWorktree } from './git.ts';
 import { getSessionCwd, isDirectory } from './terminal.ts';
 
@@ -52,6 +53,16 @@ async function describe(repo: Repo) {
   return { ...repo, exists, ...gitInfo };
 }
 
+/** Lưu thư mục vào danh sách; đã có thì trả lại mục cũ. */
+async function saveRepo(dir: string, name?: string): Promise<{ repo: Repo; created: boolean }> {
+  const repos = await readRepos();
+  const found = repos.find((r) => r.path === dir);
+  if (found) return { repo: found, created: false };
+  const repo = { id: randomUUID(), name: name?.trim() || path.basename(dir) || dir, path: dir };
+  await writeRepos([...repos, repo]);
+  return { repo, created: true };
+}
+
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 export function createReposRouter(): Router {
@@ -84,15 +95,33 @@ export function createReposRouter(): Router {
       return;
     }
 
-    const repos = await readRepos();
-    let repo = repos.find((r) => r.path === dir);
-    const created = !repo;
-    if (!repo) {
-      const label = typeof name === 'string' && name.trim() ? name.trim() : path.basename(dir) || dir;
-      repo = { id: randomUUID(), name: label, path: dir };
-      await writeRepos([...repos, repo]);
-    }
+    const { repo, created } = await saveRepo(dir, typeof name === 'string' ? name : undefined);
     res.status(created ? 201 : 200).json({ repo: await describe(repo), created });
+  });
+
+  // Clone từ link git ({ url, parentDir, name? }) vào parentDir/<name> rồi lưu vào danh sách
+  router.post('/clone', async (req, res) => {
+    const { url, parentDir, name } = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof url !== 'string' || !url.trim()) {
+      res.status(400).json({ error: 'Thiếu link git' });
+      return;
+    }
+    if (typeof parentDir !== 'string' || !parentDir.trim()) {
+      res.status(400).json({ error: 'Thiếu thư mục để clone vào' });
+      return;
+    }
+    const parent = normalizePath(parentDir);
+    if (!(await isDirectory(parent))) {
+      res.status(400).json({ error: `Không tìm thấy thư mục ${parent}` });
+      return;
+    }
+    try {
+      const dir = await cloneRepo(url, parent, typeof name === 'string' ? name : undefined);
+      const { repo } = await saveRepo(dir);
+      res.status(201).json({ repo: await describe(repo), created: true });
+    } catch (err) {
+      res.status(err instanceof CloneError ? err.status : 500).json({ error: errorText(err) });
+    }
   });
 
   router.delete('/:id', async (req, res) => {

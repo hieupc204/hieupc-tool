@@ -54,11 +54,15 @@ export interface Branch {
 
 export type SwitchMode = 'local' | 'remote' | 'create';
 
+export type SyncAction = 'push' | 'pull' | 'fetch';
+
 export const reviewApi = {
   branches: (root: string) =>
     request<{ current: string | null; branches: Branch[] }>(`/api/review/branches?${new URLSearchParams({ root })}`),
   switchBranch: (root: string, branch: string, mode: SwitchMode) =>
     request<{ ok: true }>('/api/review/switch', { method: 'POST', body: JSON.stringify({ root, branch, mode }) }),
+  sync: (root: string, action: SyncAction) =>
+    request<{ ok: true; output: string }>('/api/review/sync', { method: 'POST', body: JSON.stringify({ root, action }) }),
   tree: (root: string, dir: string) =>
     request<{ entries: TreeEntry[]; total: number }>(`/api/review/tree?${new URLSearchParams({ root, dir })}`),
   content: (root: string, file: string) =>

@@ -3,9 +3,10 @@ import { type AgentState, agentLabel, DOT_LABELS, type DotState, formatDuration,
 import { useNow } from './AgentPanel.tsx';
 import { BranchMenu } from './BranchMenu.tsx';
 import type { ReviewResult } from './review.ts';
+import { SyncMenu } from './SyncMenu.tsx';
 import { usageLevel } from './TerminalSettings.tsx';
 
-// Thanh dưới terminal: powerline nhánh git → thư mục, số file thay đổi, ahead/behind so với origin,
+// Thanh dưới terminal: powerline nhánh git → thư mục, số file thay đổi, ahead/behind so với origin (bấm để push/pull),
 // bên phải là trạng thái agent (bấm để mở panel Agent).
 
 interface Props {
@@ -50,6 +51,7 @@ const BRANCH_ICON = (
 
 export function StatusBar({ result, cwd, home, onSwitched, agent, dot, onOpenAgent, usage, onOpenUsage }: Props) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [syncOpen, setSyncOpen] = useState(false);
   const dir = result?.dir ?? cwd;
   const repo = result?.root ? result : null;
   const active = isAgentActive(agent);
@@ -103,12 +105,29 @@ export function StatusBar({ result, cwd, home, onSwitched, agent, dot, onOpenAge
           {added > 0 && <span className="a">+{added}</span>}
           {modified > 0 && <span className="m">~{modified}</span>}
           {deleted > 0 && <span className="d">-{deleted}</span>}
-          {repo.upstream && (
-            <span>
-              ↑{repo.upstream.ahead} ↓{repo.upstream.behind}
-            </span>
+          {(repo.upstream || repo.branch) && (
+            <button
+              className={`sync-btn${repo.upstream?.ahead || !repo.upstream ? ' has-out' : ''}`}
+              title="Đẩy / kéo code với origin"
+              aria-haspopup="dialog"
+              aria-expanded={syncOpen}
+              onClick={() => setSyncOpen((v) => !v)}
+            >
+              {repo.upstream ? `↑${repo.upstream.ahead} ↓${repo.upstream.behind}` : '↑ chưa đẩy'}
+            </button>
           )}
         </span>
+      )}
+      {repo && syncOpen && (
+        <SyncMenu
+          key={repo.root}
+          root={repo.root}
+          branch={repo.branch}
+          upstream={repo.upstream ?? null}
+          dirty={repo.total > 0}
+          onClose={() => setSyncOpen(false)}
+          onDone={onSwitched}
+        />
       )}
       {usage?.fiveHour && (
         <button

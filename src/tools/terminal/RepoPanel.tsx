@@ -1,5 +1,6 @@
 import { type FormEvent, Fragment, useState } from 'react';
 import { DOT_LABELS, type DotState } from './agent.ts';
+import { CloneModal } from './CloneModal.tsx';
 import { FolderPicker } from './FolderPicker.tsx';
 import type { Repo, Worktree } from './repos.ts';
 
@@ -14,6 +15,8 @@ interface Props {
   /** Mở terminal tại `path`; forceNew = luôn mở tab mới thay vì quay lại tab đang có */
   onOpen: (path: string, title: string, forceNew: boolean) => void;
   onAddPath: (path: string) => Promise<boolean>;
+  /** Clone xong từ link git: lưu vào danh sách và mở terminal */
+  onCloned: (repo: Repo, created: boolean) => void;
   onRemove: (repo: Repo) => void;
   onCreateWorktree: (repo: Repo, branch: string) => Promise<boolean>;
   onRemoveWorktree: (repo: Repo, worktree: Worktree) => void;
@@ -88,6 +91,18 @@ function Breakable({ text }: { text: string }) {
   );
 }
 
+/** Thư mục cha hay gặp nhất của các repo đã lưu: nơi hợp lý để clone repo mới */
+function parentOfRepos(repos: Repo[]): string | null {
+  const counts = new Map<string, number>();
+  for (const repo of repos) {
+    const parent = repo.path.replace(/\/[^/]+\/?$/, '') || '/';
+    counts.set(parent, (counts.get(parent) ?? 0) + 1);
+  }
+  let best: string | null = null;
+  for (const [dir, n] of counts) if (!best || n > counts.get(best)!) best = dir;
+  return best;
+}
+
 interface Tip {
   repo: Repo;
   path: string;
@@ -101,6 +116,7 @@ export function RepoPanel(props: Props) {
   const { repos, home, activePath, error, states } = props;
   const [filter, setFilter] = useState('');
   const [picking, setPicking] = useState(false);
+  const [cloning, setCloning] = useState(false);
   /** Repo đang mở ô nhập tên nhánh để tạo worktree */
   const [branchFormFor, setBranchFormFor] = useState<string | null>(null);
   const [branch, setBranch] = useState('');
@@ -145,17 +161,30 @@ export function RepoPanel(props: Props) {
     <div className="repo-panel">
       <div className="gh">
         <span>REPO ĐÃ LƯU</span>
-        <button
-          className="ib"
-          title="Chọn thư mục trên máy để thêm repo"
-          aria-label="Chọn thư mục trên máy để thêm repo"
-          onMouseDown={keepFocus}
-          onClick={() => setPicking(true)}
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10v6M9 13h6" />
-          </svg>
-        </button>
+        <span className="gh-actions">
+          <button
+            className="ib"
+            title="Clone repo từ link git"
+            aria-label="Clone repo từ link git"
+            onMouseDown={keepFocus}
+            onClick={() => setCloning(true)}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <path d="M12 3v12M7 10l5 5 5-5M5 21h14" />
+            </svg>
+          </button>
+          <button
+            className="ib"
+            title="Chọn thư mục trên máy để thêm repo"
+            aria-label="Chọn thư mục trên máy để thêm repo"
+            onMouseDown={keepFocus}
+            onClick={() => setPicking(true)}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10v6M9 13h6" />
+            </svg>
+          </button>
+        </span>
       </div>
       {repos.length > 6 && (
         <input className="repo-input" placeholder="Tìm repo…" value={filter} onChange={(e) => setFilter(e.target.value)} />
@@ -163,7 +192,7 @@ export function RepoPanel(props: Props) {
 
       <div className="repo-list" onMouseLeave={() => setTip(null)}>
         {repos.length === 0 && (
-          <p className="repo-hint">Chưa có repo nào. Bấm biểu tượng thư mục ở trên để chọn repo trên máy.</p>
+          <p className="repo-hint">Chưa có repo nào. Bấm biểu tượng thư mục ở trên để chọn repo trên máy, hoặc mũi tên để clone từ link git.</p>
         )}
         {repos.length > 0 && visible.length === 0 && <p className="repo-hint">Không có repo nào khớp.</p>}
         {visible.map((repo) => {
@@ -317,6 +346,17 @@ export function RepoPanel(props: Props) {
       )}
 
       {error && <p className="repo-error">{error}</p>}
+      {cloning && (
+        <CloneModal
+          home={home}
+          defaultParent={parentOfRepos(repos) ?? home}
+          onClose={() => setCloning(false)}
+          onCloned={(repo, created) => {
+            setCloning(false);
+            props.onCloned(repo, created);
+          }}
+        />
+      )}
       {picking && (
         <FolderPicker
           onClose={() => setPicking(false)}

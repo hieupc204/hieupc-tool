@@ -25,6 +25,7 @@ Claude Code trong terminal ──hook HTTP (token)────┘
 | `terminal.ts` | WebSocket `/ws/terminal`, quản lý phiên node-pty sống độc lập với kết nối |
 | `agent.ts`, `agentState.ts`, `agentFiles.ts` | Nhận hook của Claude Code, trạng thái agent, cài đặt agent |
 | `repos.ts`, `git.ts`, `review.ts`, `fs.ts` | Repo đã lưu, worktree, git status/diff/nhánh, cây thư mục, chọn thư mục |
+| `clone.ts` | Clone repo từ link git (`POST /api/repos/clone`), kiểm link và tên thư mục, hỏng thì xoá thư mục dở |
 | `sessionLog.ts`, `tokenUsage.ts`, `pricing.ts` | Log phiên, kho token, bảng giá |
 | `uploads.ts` | Kéo thả file vào terminal |
 | `std/` | Chuẩn hoá repo: `scan.ts` (quét, chấm điểm), `apply.ts` (áp dụng, hoàn tác), `templates.ts` + `templates/` (mẫu theo stack), `router.ts` |

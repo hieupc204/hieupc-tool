@@ -185,3 +185,35 @@ export async function switchBranch(root: string, name: string, mode: 'local' | '
     throw new Error(gitErrorMessage(err));
   }
 }
+
+export type SyncAction = 'push' | 'pull' | 'fetch';
+
+/**
+ * Đồng bộ nhánh đang đứng với origin. Nhánh chưa có upstream thì push kèm -u origin <nhánh>.
+ * Pull chỉ fast-forward để không tự tạo merge commit. Không bao giờ --force.
+ */
+export async function syncBranch(root: string, action: SyncAction): Promise<string> {
+  const run = async (args: string[]) => {
+    const { stdout, stderr } = await execFileAsync('git', args, {
+      cwd: root,
+      timeout: 120_000,
+      // Không cho git hỏi mật khẩu: không có ai trả lời, lệnh sẽ treo tới hết giờ
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
+    });
+    return `${stdout}${stderr}`.trim();
+  };
+  try {
+    if (action === 'fetch') return await run(['fetch', '--prune']);
+    if (action === 'pull') return await run(['pull', '--ff-only']);
+    const hasUpstream = await run(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}']).then(
+      () => true,
+      () => false,
+    );
+    if (hasUpstream) return await run(['push']);
+    const branch = (await run(['symbolic-ref', '--short', '--quiet', 'HEAD']).catch(() => '')).trim();
+    if (!branch) throw new Error('Không đứng trên nhánh nào nên không đẩy được');
+    return await run(['push', '-u', 'origin', branch]);
+  } catch (err) {
+    throw new Error(gitErrorMessage(err));
+  }
+}

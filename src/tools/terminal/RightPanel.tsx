@@ -99,6 +99,15 @@ const ICONS: Record<PanelView | 'split' | 'collapse' | 'expand', ReactElement> =
   ),
 };
 
+/** Một agent trong dải thu gọn */
+export interface StripAgent {
+  id: number;
+  title: string;
+  dot: DotState;
+  label: string;
+  active: boolean;
+}
+
 interface Props {
   view: PanelView;
   onViewChange: (view: PanelView) => void;
@@ -108,6 +117,9 @@ interface Props {
   /** Trạng thái của tab đang chọn, cho chấm và chữ dọc khi thu gọn */
   dot: DotState;
   dotLabel: string;
+  /** Các tab có agent, hiện thành danh sách dọc khi thu gọn; bấm để chuyển sang tab đó */
+  agents: StripAgent[];
+  onPickAgent: (id: number) => void;
   /** Gửi phím vào terminal của tab đang chọn (Esc để dừng agent, trả lời nhanh…) */
   onSend: (data: string) => void;
   /** Lịch sử tiến trình của tab đang chọn, và nút xoá lịch sử */
@@ -186,8 +198,27 @@ export function RightPanel(props: Props) {
           <span className="sep2" />
           {(['agent', 'changes', 'files'] as const).map((v) => viewButton(v, () => open(v), false))}
           <span className="sep2" />
-          <i className={`dot d-${props.dot}`} />
-          <span className="vt">{props.dotLabel.toUpperCase()}</span>
+          {props.agents.length === 0 ? (
+            <>
+              <i className={`dot d-${props.dot}`} />
+              <span className="vt">{props.dotLabel.toUpperCase()}</span>
+            </>
+          ) : (
+            <div className="rs-agents">
+              {props.agents.map((a) => (
+                <button
+                  key={a.id}
+                  className={`rs-agent${a.active ? ' on' : ''}`}
+                  title={`${a.title} · ${a.label}`}
+                  aria-label={`${a.title}: ${a.label}`}
+                  onClick={() => props.onPickAgent(a.id)}
+                >
+                  <i className={`dot d-${a.dot}`} />
+                  <span className="vt">{a.title}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </aside>
     );

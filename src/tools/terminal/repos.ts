@@ -48,6 +48,12 @@ export const reposApi = {
       method: 'POST',
       body: JSON.stringify(target),
     }),
+  /** Clone link git vào parentDir/<name> rồi lưu; name bỏ trống = lấy từ link */
+  clone: (target: { url: string; parentDir: string; name?: string }) =>
+    request<{ repo: Repo; created: boolean }>('/api/repos/clone', {
+      method: 'POST',
+      body: JSON.stringify(target),
+    }),
   remove: (id: string) => request<null>(`/api/repos/${id}`, { method: 'DELETE' }),
   addWorktree: (id: string, branch: string) =>
     request<{ worktree: Worktree; repo: Repo }>(`/api/repos/${id}/worktrees`, {

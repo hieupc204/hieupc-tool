@@ -33,9 +33,21 @@ interface Props {
   startPath?: string;
   onPick: (path: string) => void;
   onClose: () => void;
+  title?: string;
+  /** Nhãn nút chọn thư mục đang mở */
+  pickLabel?: string;
+  /** Nhãn nút chọn nhanh ở mỗi dòng */
+  quickLabel?: string;
 }
 
-export function FolderPicker({ startPath, onPick, onClose }: Props) {
+export function FolderPicker({
+  startPath,
+  onPick,
+  onClose,
+  title = 'Chọn thư mục repo',
+  pickLabel = 'Lưu thư mục này',
+  quickLabel = 'Lưu',
+}: Props) {
   const [listing, setListing] = useState<DirListing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -68,9 +80,9 @@ export function FolderPicker({ startPath, onPick, onClose }: Props) {
 
   return (
     <div className="picker-backdrop" onClick={onClose}>
-      <div className="picker" role="dialog" aria-label="Chọn thư mục" onClick={(e) => e.stopPropagation()}>
+      <div className="picker" role="dialog" aria-label={title} onClick={(e) => e.stopPropagation()}>
         <div className="picker-header">
-          <span className="picker-title">Chọn thư mục repo</span>
+          <span className="picker-title">{title}</span>
           <button className="repo-action picker-close" title="Đóng" onClick={onClose}>
             ×
           </button>
@@ -106,8 +118,8 @@ export function FolderPicker({ startPath, onPick, onClose }: Props) {
                 <span className="picker-name">{dir.name}</span>
                 {dir.isRepo && <span className="picker-badge">git</span>}
               </button>
-              <button className="picker-quick" title={`Lưu ${dir.path}`} onClick={() => onPick(dir.path)}>
-                Lưu
+              <button className="picker-quick" title={`${quickLabel} ${dir.path}`} onClick={() => onPick(dir.path)}>
+                {quickLabel}
               </button>
             </div>
           ))}
@@ -124,7 +136,7 @@ export function FolderPicker({ startPath, onPick, onClose }: Props) {
             Huỷ
           </button>
           <button className="primary" disabled={!listing} onClick={() => listing && onPick(listing.path)}>
-            Lưu thư mục này
+            {pickLabel}
           </button>
         </div>
       </div>
