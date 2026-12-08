@@ -154,6 +154,7 @@ export function ParallelView({ repo, repoName, agents, maxAgents, error, onClose
       {giveOpen && (
         <GiveTask
           repo={repo}
+          repoName={repoName}
           freeSlots={Math.max(0, maxAgents - live)}
           onClose={() => setGiveOpen(false)}
           onGiven={() => {

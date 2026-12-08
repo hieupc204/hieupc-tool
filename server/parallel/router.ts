@@ -18,6 +18,9 @@ import {
   stopAgent,
 } from './manager.ts';
 import { TASK_ID } from './tasks.ts';
+import { cancelJob, getJob, listDocs, matchExisting, saveDrafts, type SplitOptions, startSplit } from './prd.ts';
+import { fetchIssues, proposeAcceptance, publicJiraConfig, saveJiraConfig } from './jira.ts';
+import type { TaskDraft } from '../../shared/taskDraft.ts';
 
 // API Agent chạy song song (gắn ở /api/parallel). Chỉ làm việc trên repo đã lưu trong data/repos.json.
 
@@ -127,6 +130,95 @@ export function createParallelRouter(): Router {
     handle(async (req, res) => {
       await removeAgent(String(req.params.id));
       res.json({ ok: true });
+    }),
+  );
+
+  // ---- Giao task từ PRD (AGT-05) ----
+
+  router.get(
+    '/docs',
+    handle(async (req, res) => {
+      res.json({ docs: await listDocs(await savedRepo(req.query.repo)) });
+    }),
+  );
+
+  router.post(
+    '/prd/split',
+    handle(async (req, res) => {
+      const repo = await savedRepo(req.body?.repo);
+      const o = req.body?.options ?? {};
+      const options: SplitOptions = { mode: o.mode === 'fr' ? 'fr' : 'feature', openQuestions: o.openQuestions !== false, e2e: o.e2e === true };
+      const up = req.body?.upload;
+      const source =
+        up && typeof up.name === 'string' && typeof up.base64 === 'string'
+          ? { upload: { name: up.name, base64: up.base64 } }
+          : { path: String(req.body?.path ?? '') };
+      res.json({ jobId: await startSplit(repo, source, options) });
+    }),
+  );
+
+  router.get(
+    '/prd/jobs/:id',
+    handle(async (req, res) => {
+      res.json(getJob(String(req.params.id)));
+    }),
+  );
+
+  router.delete(
+    '/prd/jobs/:id',
+    handle(async (req, res) => {
+      cancelJob(String(req.params.id));
+      res.json({ ok: true });
+    }),
+  );
+
+  /** Lưu task nháp vào docs/tasks (chỉ khi người dùng bấm Lưu / Giao) */
+  router.post(
+    '/drafts/save',
+    handle(async (req, res) => {
+      const repo = await savedRepo(req.body?.repo);
+      const drafts: unknown = req.body?.tasks;
+      if (!Array.isArray(drafts) || drafts.length === 0) throw new ParallelError(400, 'Chưa chọn task nào');
+      try {
+        res.json(await saveDrafts(repo, drafts as TaskDraft[]));
+      } catch (err) {
+        if (err instanceof ParallelError) throw err;
+        throw new ParallelError(400, err instanceof Error ? err.message : String(err));
+      }
+    }),
+  );
+
+  // ---- Jira (AGT-06) ----
+
+  router.get(
+    '/jira/config',
+    handle(async (_req, res) => {
+      res.json({ config: await publicJiraConfig() });
+    }),
+  );
+
+  router.put(
+    '/jira/config',
+    handle(async (req, res) => {
+      await saveJiraConfig(req.body ?? {});
+      res.json({ config: await publicJiraConfig() });
+    }),
+  );
+
+  router.post(
+    '/jira/issues',
+    handle(async (req, res) => {
+      const repo = await savedRepo(req.body?.repo);
+      const result = await fetchIssues(String(req.body?.query ?? ''));
+      res.json({ ...result, matches: await matchExisting(repo, result.tasks) });
+    }),
+  );
+
+  router.post(
+    '/jira/propose',
+    handle(async (req, res) => {
+      const repo = await savedRepo(req.body?.repo);
+      res.json({ acceptance: await proposeAcceptance(repo, String(req.body?.title ?? ''), String(req.body?.description ?? '')) });
     }),
   );
 

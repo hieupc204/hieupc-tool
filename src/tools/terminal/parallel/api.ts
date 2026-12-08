@@ -1,11 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentStatus, AgentView } from '../../../../server/parallel/queue.ts';
 import type { ModelChoice, ModelId } from '../../../../shared/models.ts';
+import type { DraftGroup, TaskDraft } from '../../../../shared/taskDraft.ts';
+import type { DraftMatch, JobStep, SplitOptions } from '../../../../server/parallel/prd.ts';
 import { request } from '../repos.ts';
 
 // Gọi API Agent chạy song song (/api/parallel) và hook đọc định kỳ danh sách Agent của repo.
 
-export type { AgentStatus, AgentView };
+export type { AgentStatus, AgentView, DraftGroup, DraftMatch, JobStep, SplitOptions, TaskDraft };
+
+export interface SplitJob {
+  id: string;
+  steps: JobStep[];
+  doc: { name: string; pages: number | null; size: number };
+  result: { groups: DraftGroup[]; tasks: TaskDraft[]; matches: Record<string, DraftMatch> } | null;
+  error: string | null;
+  endedAt: number | null;
+}
+
+export interface JiraPublicConfig {
+  baseUrl: string;
+  email: string;
+  hasToken: boolean;
+  sync: boolean;
+}
 export { fileOverlaps } from '../../../../server/parallel/queue.ts';
 
 export interface TaskItem {
@@ -38,6 +56,19 @@ export const parallelApi = {
   approve: (id: string) => post(`/api/parallel/agents/${enc(id)}/approve`),
   feedback: (id: string, text: string) => post(`/api/parallel/agents/${enc(id)}/feedback`, { text }),
   model: (id: string, model: ModelId) => post(`/api/parallel/agents/${enc(id)}/model`, { model }),
+  docs: (repo: string) => request<{ docs: string[] }>(`/api/parallel/docs?repo=${enc(repo)}`),
+  split: (repo: string, source: { path?: string; upload?: { name: string; base64: string } }, options: SplitOptions) =>
+    post<{ jobId: string }>('/api/parallel/prd/split', { repo, ...source, options }),
+  job: (id: string) => request<SplitJob>(`/api/parallel/prd/jobs/${enc(id)}`),
+  cancelJob: (id: string) => request(`/api/parallel/prd/jobs/${enc(id)}`, { method: 'DELETE' }),
+  saveDrafts: (repo: string, tasks: TaskDraft[]) => post<{ saved: string[]; skipped: string[] }>('/api/parallel/drafts/save', { repo, tasks }),
+  jiraConfig: () => request<{ config: JiraPublicConfig | null }>('/api/parallel/jira/config'),
+  saveJiraConfig: (c: { baseUrl: string; email: string; token: string; sync: boolean }) =>
+    request<{ config: JiraPublicConfig | null }>('/api/parallel/jira/config', { method: 'PUT', body: JSON.stringify(c) }),
+  jiraIssues: (repo: string, query: string) =>
+    post<{ tasks: TaskDraft[]; groups: DraftGroup[]; jql: string; matches: Record<string, DraftMatch> }>('/api/parallel/jira/issues', { repo, query }),
+  proposeAC: (repo: string, title: string, description: string) =>
+    post<{ acceptance: string[] }>('/api/parallel/jira/propose', { repo, title, description }),
   checks: (id: string) => post<{ agent: NonNullable<AgentView['checks']> }>(`/api/parallel/agents/${enc(id)}/checks`),
 };
 

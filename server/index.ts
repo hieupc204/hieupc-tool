@@ -27,7 +27,10 @@ const app = express();
 // Hook của Claude Code trong terminal gửi về; tự kiểm tra token nên đặt trước apiGuard
 app.use(AGENT_HOOK_PATH, createAgentHookRouter());
 
-app.use('/api', apiGuard, express.json());
+app.use('/api', apiGuard);
+// Tải PRD lên (base64) cần giới hạn lớn hơn mặc định
+app.use('/api/parallel/prd/split', express.json({ limit: '40mb' }));
+app.use('/api', express.json());
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true });
