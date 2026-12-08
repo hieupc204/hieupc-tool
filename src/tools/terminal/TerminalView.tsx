@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { AgentState, TurnRecord, Usage } from './agent.ts';
 import { droppedPaths, hasDroppable } from './dropFiles.ts';
 import type { TerminalTheme } from './themes.ts';
+import { SplitCard, type SplitCardData, splitApi } from './parallel/SplitCard.tsx';
 
 export type SessionStatus = 'connecting' | 'open' | 'closed';
 
@@ -25,6 +26,8 @@ type ServerMessage =
   | { type: 'agent'; state: AgentState | null; history?: TurnRecord[] }
   | { type: 'usage'; usage: Usage | null }
   | { type: 'exit'; code: number }
+  /** Thẻ chọn cách chạy khi yêu cầu có nhiều việc (AGT-10); null = đóng thẻ */
+  | { type: 'split'; card: SplitCardData | null }
   | { type: 'error'; message: string };
 
 /** Vị trí hiển thị: cả vùng, nửa trái, nửa phải; null = đang ẩn */
@@ -65,6 +68,8 @@ interface Props {
   onUsage?: (usage: Usage | null) => void;
   /** Phiên thuộc về Agent chạy song song: đóng tab chỉ ngắt kết nối, không tắt shell */
   keepAlive?: boolean;
+  /** Mở bảng Chạy song song (link trên thẻ nhiều việc) */
+  onOpenParallel?: () => void;
 }
 
 const FONT_FAMILY = '"JetBrains Mono", Menlo, Monaco, "SF Mono", Consolas, monospace';
@@ -91,6 +96,20 @@ export function TerminalView(props: Props) {
   const [dragOver, setDragOver] = useState(false);
   /** Dòng báo nổi ở góc: đang tải file lên, hoặc lỗi */
   const [note, setNote] = useState<string | null>(null);
+  const [split, setSplit] = useState<SplitCardData | null>(null);
+  const splitRef = useRef<SplitCardData | null>(null);
+  splitRef.current = split;
+  const serverIdRef = useRef<string | null>(null);
+  const chooseSplit = (choice: 1 | 2) => {
+    const card = splitRef.current;
+    if (!card || !serverIdRef.current) return;
+    splitApi.choose(serverIdRef.current, choice, choice === 2 ? card.plan.agents.length : undefined).catch((err: unknown) => {
+      setNote(err instanceof Error ? err.message : String(err));
+      setTimeout(() => setNote(null), 4000);
+    });
+  };
+  const chooseRef = useRef(chooseSplit);
+  chooseRef.current = chooseSplit;
 
   useEffect(() => {
     const container = containerRef.current!;
@@ -180,6 +199,7 @@ export function TerminalView(props: Props) {
           term.write(msg.data);
         } else if (msg.type === 'ready') {
           sessionId = msg.id;
+          serverIdRef.current = msg.id;
           callbacks.current.onReady(msg.id);
           // Shell vừa tạo: gõ sẵn lệnh được giao (vd. claude --resume <id>)
           if (!msg.resumed && callbacks.current.startCommand) {
@@ -193,6 +213,8 @@ export function TerminalView(props: Props) {
           if (msg.state === 'done') callbacks.current.onAttention('done');
         } else if (msg.type === 'agent') {
           callbacks.current.onAgent?.(msg.state, msg.history);
+        } else if (msg.type === 'split') {
+          setSplit(msg.card);
         } else if (msg.type === 'usage') {
           callbacks.current.onUsage?.(msg.usage);
         } else if (msg.type === 'exit') {
@@ -229,7 +251,15 @@ export function TerminalView(props: Props) {
     window.addEventListener('online', reconnectNow);
     document.addEventListener('visibilitychange', reconnectNow);
 
-    const onData = term.onData((data) => send({ type: 'input', data }));
+    const onData = term.onData((data) => {
+      // Thẻ chọn cách chạy đang chờ: phím 1 / 2 chọn luôn, không gửi vào shell
+      const card = splitRef.current;
+      if (card?.status === 'ready' && (data === '1' || data === '2')) {
+        chooseRef.current(data === '1' ? 1 : 2);
+        return;
+      }
+      send({ type: 'input', data });
+    });
     const onResize = term.onResize(({ cols, rows }) => send({ type: 'resize', cols, rows }));
     const observer = new ResizeObserver(fit);
     observer.observe(container);
@@ -371,6 +401,7 @@ export function TerminalView(props: Props) {
     >
       {dragOver && <div className="terminal-drop-hint">Thả để chèn đường dẫn file</div>}
       {note && <div className="terminal-note">{note}</div>}
+      {split && <SplitCard card={split} onChoose={chooseSplit} onOpenParallel={props.onOpenParallel} />}
     </div>
   );
 }

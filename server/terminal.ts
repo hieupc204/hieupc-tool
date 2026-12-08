@@ -144,6 +144,22 @@ export function sessionIdForToken(token: string): string | null {
   return null;
 }
 
+/**
+ * Gửi thông điệp cho giao diện đang nối vào phiên; `key` có giá trị thì giữ lại để gửi lại khi tab
+ * kết nối lại (msg null = bỏ). Trả về false nếu không có phiên.
+ */
+export function sendToSession(id: string, msg: object | null, key?: string): boolean {
+  const session = sessions.get(id);
+  if (!session) return false;
+  if (key) {
+    session.sticky ??= new Map();
+    if (msg) session.sticky.set(key, msg);
+    else session.sticky.delete(key);
+  }
+  if (msg) sendTo(session.ws, msg);
+  return true;
+}
+
 /** File transcript của phiên claude gần nhất trong phiên terminal */
 export const sessionTranscript = (id: string): string | null => sessions.get(id)?.transcriptPath ?? null;
 
@@ -373,6 +389,8 @@ interface Session {
   history: TurnRecord[];
   /** transcript_path hook gửi kèm: đếm token, đọc câu trả lời cuối của claude */
   transcriptPath?: string;
+  /** Thông điệp gửi lại khi tab kết nối lại (thẻ chọn cách chạy…), theo khoá */
+  sticky?: Map<string, object>;
 }
 
 const sendTo = (ws: WebSocket | null, msg: object) => {
@@ -482,7 +500,10 @@ function attach(session: Session, ws: WebSocket, resumed: boolean): void {
       sendTo(ws, { type: 'replay', data: session.serializer.serialize({ scrollback: SCROLLBACK }) });
       if (session.activity.isBusy()) sendTo(ws, { type: 'activity', state: 'busy' });
       if (session.agent || session.history.length > 0) sendAgent(session);
+      for (const msg of session.sticky?.values() ?? []) sendTo(ws, msg);
     });
+  } else {
+    for (const msg of session.sticky?.values() ?? []) sendTo(ws, msg);
   }
 
   ws.on('message', (raw) => {

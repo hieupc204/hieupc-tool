@@ -41,6 +41,7 @@ export function useAgentSettings() {
   };
   const setAskForPlan = (askForPlan: boolean) => save({ askForPlan });
   const setShell = (shell: string) => save({ shell });
+  const setSplitRequests = (splitRequests: boolean) => save({ splitRequests });
   const setFireworks = (patch: Partial<AgentSettings['fireworks']>) =>
     settings && save({ fireworks: { ...settings.fireworks, ...patch } });
 
@@ -69,7 +70,7 @@ export function useAgentSettings() {
     }
   };
 
-  return { hooks, settings, error, saving, justInstalled, setAskForPlan, setShell, setFireworks, changeHooks, changeStatusLine };
+  return { hooks, settings, error, saving, justInstalled, setAskForPlan, setShell, setSplitRequests, setFireworks, changeHooks, changeStatusLine };
 }
 
 export type AgentSettingsState = ReturnType<typeof useAgentSettings>;

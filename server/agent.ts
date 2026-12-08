@@ -6,6 +6,7 @@ import express, { Router } from 'express';
 import { type HookEvent, isTaskNotification, needsPlanNudge, needsStopNudge, planCommand } from './agentState.ts';
 import { isLoopbackHost } from './security.ts';
 import { onGateReport, planGuard } from './parallel/manager.ts';
+import { intercept } from './parallel/split.ts';
 import {
   agentStateFor,
   applyAgentEvent,
@@ -60,6 +61,8 @@ const DATA_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../
 interface AgentSettings {
   /** Mỗi lần gửi prompt, nhắc agent lập danh sách bước để pipeline có tiến trình mà hiện */
   askForPlan: boolean;
+  /** Yêu cầu có nhiều việc ở phiên chính: hỏi chạy bình thường hay chia cho nhiều Agent (AGT-10) */
+  splitRequests: boolean;
   /** Shell cho tab terminal mới; rỗng = shell đăng nhập của máy */
   shell: string;
   /** Pháo hoa khi agent xong lượt và chữ ghép bằng pháo theo tình huống */
@@ -107,7 +110,7 @@ function cleanFireworks(input: unknown, prev: FireworksSettings): FireworksSetti
 }
 
 const SETTINGS_FILE = path.join(DATA_DIR, 'agent-settings.json');
-let agentSettings: AgentSettings = { askForPlan: true, shell: '', fireworks: DEFAULT_FIREWORKS };
+let agentSettings: AgentSettings = { askForPlan: true, splitRequests: true, shell: '', fireworks: DEFAULT_FIREWORKS };
 
 async function loadAgentSettings(): Promise<void> {
   try {
@@ -313,7 +316,7 @@ async function hookStatus() {
 /** Nhận sự kiện từ hook. Đặt ngoài /api: curl trong hook không gửi Origin nên không qua được apiGuard. */
 export function createAgentHookRouter(): Router {
   const router = Router();
-  router.post('/', express.json({ limit: '10mb' }), (req, res) => {
+  router.post('/', express.json({ limit: '10mb' }), async (req, res) => {
     // Chỉ nhận từ chính máy này, và phải có token của một phiên terminal đang mở
     const token = req.get('x-web-tool-token') ?? '';
     const event = (req.body ?? {}) as HookEvent;
@@ -322,6 +325,23 @@ export function createAgentHookRouter(): Router {
       agentStateFor(token, { stopNudged: true });
       res.json({ decision: 'block', reason: STOP_NUDGE });
       return;
+    }
+    // Yêu cầu nhiều việc ở phiên chính: chặn prompt, hiện thẻ chọn cách chạy trong terminal (AGT-10).
+    // Xét trước applyAgentEvent để prompt bị chặn không làm trạng thái thành "đang chạy".
+    const prompt = (event as { prompt?: unknown }).prompt;
+    if (
+      isLoopbackHost(req) &&
+      agentSettings.splitRequests &&
+      event.hook_event_name === 'UserPromptSubmit' &&
+      !isTaskNotification(event) &&
+      typeof prompt === 'string'
+    ) {
+      const sessionId = sessionIdForToken(token);
+      const reason = sessionId ? await intercept(sessionId, prompt, typeof event.cwd === 'string' ? event.cwd : '').catch(() => null) : null;
+      if (reason) {
+        res.json({ decision: 'block', reason });
+        return;
+      }
     }
     if (!isLoopbackHost(req) || !applyAgentEvent(token, event)) {
       res.status(403).json({ error: 'forbidden' });
@@ -416,6 +436,7 @@ export function createAgentApiRouter(): Router {
   router.put('/settings', async (req, res) => {
     const body = (req.body ?? {}) as Partial<AgentSettings>;
     if (typeof body.askForPlan === 'boolean') agentSettings = { ...agentSettings, askForPlan: body.askForPlan };
+    if (typeof body.splitRequests === 'boolean') agentSettings = { ...agentSettings, splitRequests: body.splitRequests };
     if (body.fireworks !== undefined) agentSettings = { ...agentSettings, fireworks: cleanFireworks(body.fireworks, agentSettings.fireworks) };
     if (typeof body.shell === 'string') {
       if (body.shell && !(await listShells()).includes(body.shell)) {

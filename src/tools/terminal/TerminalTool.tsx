@@ -1000,6 +1000,7 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
           {sessions.map((session) => (
             <TerminalView
               key={session.id}
+              onOpenParallel={openParallel}
               slot={active ? slotOf(session.id) : null}
               focused={active && session.id === activeId}
               theme={theme}

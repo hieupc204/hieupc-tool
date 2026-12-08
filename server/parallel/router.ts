@@ -18,6 +18,7 @@ import {
   stopAgent,
 } from './manager.ts';
 import { TASK_ID } from './tasks.ts';
+import { chooseSplit, dismissSplit, setSplitAgents } from './split.ts';
 import { cancelJob, getJob, listDocs, matchExisting, saveDrafts, type SplitOptions, startSplit } from './prd.ts';
 import { fetchIssues, proposeAcceptance, publicJiraConfig, saveJiraConfig } from './jira.ts';
 import type { TaskDraft } from '../../shared/taskDraft.ts';
@@ -219,6 +220,38 @@ export function createParallelRouter(): Router {
     handle(async (req, res) => {
       const repo = await savedRepo(req.body?.repo);
       res.json({ acceptance: await proposeAcceptance(repo, String(req.body?.title ?? ''), String(req.body?.description ?? '')) });
+    }),
+  );
+
+  // ---- Thẻ yêu cầu nhiều việc ở terminal (AGT-10) ----
+
+  const nOf = (v: unknown) => {
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 1 || n > 16) throw new ParallelError(400, 'Số Agent không hợp lệ');
+    return n;
+  };
+
+  router.post(
+    '/split/:session',
+    handle(async (req, res) => {
+      const choice = req.body?.choice;
+      if (choice !== 1 && choice !== 2) throw new ParallelError(400, 'Chọn 1 hoặc 2');
+      res.json({ card: await chooseSplit(String(req.params.session), choice, req.body?.n === undefined ? undefined : nOf(req.body.n)) });
+    }),
+  );
+
+  router.post(
+    '/split/:session/agents',
+    handle(async (req, res) => {
+      res.json({ card: setSplitAgents(String(req.params.session), nOf(req.body?.n)) });
+    }),
+  );
+
+  router.delete(
+    '/split/:session',
+    handle(async (req, res) => {
+      dismissSplit(String(req.params.session));
+      res.json({ ok: true });
     }),
   );
 

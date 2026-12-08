@@ -585,6 +585,18 @@ export function TerminalSettings(props: Props) {
           ),
         },
         {
+          label: 'Hỏi khi yêu cầu có nhiều việc',
+          desc: 'Gửi một yêu cầu gồm nhiều việc độc lập ở phiên chính thì hiện thẻ chọn: chạy như bình thường, hay chia cho nhiều Agent song song (mỗi Agent một nhánh).',
+          keywords: 'song song agent nhieu viec tach chia req',
+          control: (
+            <Toggle
+              on={agent.settings?.splitRequests !== false}
+              disabled={!agent.settings}
+              onChange={(on) => void agent.setSplitRequests(on)}
+            />
+          ),
+        },
+        {
           label: 'Pháo hoa khi xong',
           desc: 'Agent xong lượt có làm việc thì bắn pháo hoa, ghép thành chữ theo tình huống bên dưới.',
           keywords: 'phao hoa fireworks chu vui',

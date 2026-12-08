@@ -17,6 +17,8 @@ export interface HookStatus {
 export interface AgentSettings {
   /** Nhắc agent lập danh sách bước mỗi khi gửi prompt */
   askForPlan: boolean;
+  /** Yêu cầu có nhiều việc ở phiên chính: hỏi chạy bình thường hay chia nhiều Agent */
+  splitRequests?: boolean;
   /** Shell cho tab mới; rỗng = shell đăng nhập của máy */
   shell: string;
   /** Pháo hoa khi agent xong lượt (xem fireworks.ts) */
