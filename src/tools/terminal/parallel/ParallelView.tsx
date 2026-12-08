@@ -24,15 +24,18 @@ interface Props extends AgentCallbacks {
   maxAgents: number;
   error: string | null;
   onClose: () => void;
+  onOpenHarness: () => void;
+  /** Màn khác (Quy trình) đang mở đè lên: không tự đóng khi bấm Esc */
+  covered?: boolean;
 }
 
-export function ParallelView({ repo, repoName, agents, maxAgents, error, onClose, ...cb }: Props) {
+export function ParallelView({ repo, repoName, agents, maxAgents, error, onClose, onOpenHarness, covered, ...cb }: Props) {
   const [giveOpen, setGiveOpen] = useState(false);
   const [focus, setFocus] = useState<[string, string] | null>(null);
 
   // Esc: hộp Giao task đang mở thì hộp đó tự đóng trước
   useEffect(() => {
-    if (giveOpen) return;
+    if (giveOpen || covered) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       e.preventDefault();
@@ -41,7 +44,7 @@ export function ParallelView({ repo, repoName, agents, maxAgents, error, onClose
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
-  }, [giveOpen, onClose]);
+  }, [giveOpen, covered, onClose]);
 
   const cards = agents.filter((a) => a.phase !== 'queued' && a.phase !== 'merged');
   const queue = agents.filter((a) => a.phase === 'queued');
@@ -85,6 +88,9 @@ export function ParallelView({ repo, repoName, agents, maxAgents, error, onClose
             <span className="is-err">{count('err')} lỗi</span>
             {queue.length > 0 && <span>{queue.length} chờ chạy</span>}
           </div>
+          <button className="tkbtn" title="Các bước, luật an toàn, giới hạn cho Agent của repo" onClick={onOpenHarness}>
+            Quy trình
+          </button>
           <button className="sr-pri sm" onClick={() => setGiveOpen(true)}>
             + Giao task mới
           </button>

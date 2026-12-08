@@ -29,18 +29,24 @@ interface ListProps {
   onPickMain: () => void;
   onPick: (agent: AgentView) => void;
   onOpenOverview: () => void;
+  onOpenHarness: () => void;
 }
 
-export function AgentList({ agents, activeAgentId, mainTitle, mainDot, onPickMain, onPick, onOpenOverview }: ListProps) {
+export function AgentList({ agents, activeAgentId, mainTitle, mainDot, onPickMain, onPick, onOpenOverview, onOpenHarness }: ListProps) {
   const shown = agents.filter(isOpen);
   if (shown.length === 0) return null;
   return (
     <section className="pa-list" aria-label="Agent đang chạy">
       <div className="pa-list-h">
         <span>AGENT ĐANG CHẠY · {shown.length}</span>
-        <button className="pa-link" onClick={onOpenOverview}>
-          Tổng quan
-        </button>
+        <span>
+          <button className="pa-link" onClick={onOpenHarness}>
+            Quy trình
+          </button>
+          <button className="pa-link" onClick={onOpenOverview}>
+            Tổng quan
+          </button>
+        </span>
       </div>
       <div className="pa-rows">
         <button className={`pa-row${activeAgentId === null ? ' on' : ''}`} onClick={onPickMain}>

@@ -51,6 +51,7 @@ import { useReview } from './useReview.ts';
 import { type AgentView, isOpen, useParallel } from './parallel/api.ts';
 import { AgentInfo, AgentList } from './parallel/AgentList.tsx';
 import { ParallelView } from './parallel/ParallelView.tsx';
+import { HarnessView } from './harness/HarnessView.tsx';
 import './parallel/parallel.css';
 
 /** Ghi nhớ nhỏ trong trình duyệt (panel đang mở view nào, cỡ chữ…); lỗi thì dùng mặc định */
@@ -694,6 +695,7 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
   const currentRepo = activeSession?.repo ?? repoOfPath(activeSession?.cwd);
   const parallel = useParallel(currentRepo, active);
   const [parallelOpen, setParallelOpen] = useState(false);
+  const [harnessOpen, setHarnessOpen] = useState(false);
   const activeAgent = activeSession?.agentId ? (parallel.agents.find((a) => a.id === activeSession.agentId) ?? null) : null;
   /** Phiên chính của repo: tab đầu tiên ở repo này không phải tab Agent */
   const mainSession = sessions.find((s) => !s.agentId && s.cwd && repoOfPath(s.cwd) === currentRepo);
@@ -754,6 +756,7 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
         }}
         onPick={openAgentTab}
         onOpenOverview={openParallel}
+        onOpenHarness={() => setHarnessOpen(true)}
       />
       {activeAgent && <AgentInfo agent={activeAgent} agents={parallel.agents} cb={agentCallbacks} />}
     </>
@@ -1082,7 +1085,19 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
           maxAgents={parallel.maxAgents}
           error={parallel.error}
           onClose={() => setParallelOpen(false)}
+          onOpenHarness={() => setHarnessOpen(true)}
+          covered={harnessOpen}
           {...agentCallbacks}
+        />
+      )}
+      {harnessOpen && currentRepo && (
+        <HarnessView
+          repo={currentRepo}
+          repoName={repos.find((r) => r.path === currentRepo)?.name ?? currentRepo}
+          onClose={() => {
+            setHarnessOpen(false);
+            void parallel.refresh();
+          }}
         />
       )}
       <Fireworks trigger={fireworks.n} text={fireworks.text} />

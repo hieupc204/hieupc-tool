@@ -92,24 +92,57 @@ export const GATE_TEXT: Record<GateType, { title: string; hint: string }> = {
 export interface RuleMeta {
   id: RuleId;
   text: string;
+  /** Giải thích bằng lời thường */
+  hint: string;
   /** Tên kỹ thuật, ghi nhỏ màu xám */
   tech: string;
 }
 
 export const RULES: RuleMeta[] = [
-  { id: 'protect-files', text: 'Không cho sửa file bí mật và file cấu hình cá nhân', tech: 'PreToolUse · Edit|Write' },
-  { id: 'guard-bash', text: 'Không cho chạy lệnh nguy hiểm', tech: 'PreToolUse · Bash' },
-  { id: 'format', text: 'Tự dọn code gọn sau mỗi lần sửa', tech: 'PostToolUse · Edit|Write' },
-  { id: 'tests-green', text: 'Test còn đỏ thì không được báo "xong"', tech: 'Stop' },
-  { id: 'notify', text: 'Báo cho bạn khi Agent cần hỏi', tech: 'Notification' },
-  { id: 'log-tokens', text: 'Ghi lại token và thời gian đã dùng', tech: 'SubagentStop' },
+  {
+    id: 'protect-files',
+    text: 'Không cho sửa file bí mật và file cấu hình cá nhân',
+    hint: 'Ví dụ .env, mật khẩu, settings.local.json. Agent định sửa sẽ bị chặn ngay.',
+    tech: 'PreToolUse · Edit|Write',
+  },
+  {
+    id: 'guard-bash',
+    text: 'Không cho chạy lệnh nguy hiểm',
+    hint: 'Xoá hàng loạt (rm -rf), ghi đè lịch sử git (push --force), đăng package, gọi mạng lạ.',
+    tech: 'PreToolUse · Bash',
+  },
+  { id: 'format', text: 'Tự dọn code gọn sau mỗi lần sửa', hint: 'Chạy prettier và eslint --fix trên file vừa sửa.', tech: 'PostToolUse · Edit|Write' },
+  { id: 'tests-green', text: 'Test còn đỏ thì không được báo "xong"', hint: 'Agent muốn dừng thì máy chạy test trước. Đỏ là phải sửa tiếp.', tech: 'Stop' },
+  { id: 'notify', text: 'Báo cho bạn khi Agent cần hỏi', hint: 'Chấm vàng trên tab, panel Agent và có âm báo.', tech: 'Notification' },
+  { id: 'log-tokens', text: 'Ghi lại token và thời gian đã dùng', hint: 'Để xem trong Báo cáo token theo repo.', tech: 'SubagentStop' },
 ];
 
-export const PRESETS: { id: PresetId; title: string; hint: string }[] = [
-  { id: 'safe', title: 'An toàn', hint: 'Bạn duyệt kế hoạch và thay đổi trước khi gộp' },
-  { id: 'fast', title: 'Nhanh', hint: 'Agent tự lập kế hoạch, bạn chỉ xem lại thay đổi' },
-  { id: 'auto', title: 'Tự động hết', hint: 'Không hỏi bạn, máy kiểm tra là gộp' },
+export const PRESETS: { id: PresetId; title: string; tag: string; hint: string }[] = [
+  { id: 'safe', title: 'An toàn', tag: 'Khuyên dùng', hint: 'Bạn duyệt kế hoạch và duyệt code. Máy kiểm tra test trước khi tới tay bạn.' },
+  { id: 'fast', title: 'Nhanh', tag: 'Task nhỏ, quen', hint: 'Bỏ duyệt kế hoạch. Bạn chỉ xem code ở cuối. Máy vẫn kiểm tra test.' },
+  {
+    id: 'auto',
+    title: 'Tự động hết',
+    tag: 'Việc lặp lại',
+    hint: 'Agent tự làm tới khi gộp, chỉ dừng khi test đỏ hoặc có xung đột. Hợp cho thêm test, sửa docs.',
+  },
 ];
+
+/** File script của từng luật trong .webtool/harness/ */
+export const RULE_FILES: Record<RuleId, string> = {
+  'protect-files': 'protect-files.sh',
+  'guard-bash': 'guard-bash.sh',
+  format: 'format.sh',
+  'tests-green': 'stop-gate.sh',
+  notify: 'notify.sh',
+  'log-tokens': 'log-tokens.sh',
+};
+
+/** Danh sách file sẽ ghi vào repo khi lưu (mục "Dành cho dev"), đường dẫn kiểu POSIX */
+export function plannedFiles(h: Harness): string[] {
+  const on = RULES.filter((r) => ruleOn(h, r.id)).map((r) => `.webtool/harness/${RULE_FILES[r.id]}`);
+  return ['.webtool/harness.json', ...on, '.webtool/harness/agent-settings.json', '.webtool/.gitignore', '.claude/settings.json'];
+}
 
 const stage = (id: StageId, gate: GateType, enabled = true): HarnessStage => ({ id, gate, enabled });
 

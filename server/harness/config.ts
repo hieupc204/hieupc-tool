@@ -247,12 +247,6 @@ function withHarness(settings: Settings, list: HookSpec[], commandOf: (s: HookSp
   return Object.keys(hooks).length > 0 ? { ...base, hooks } : base;
 }
 
-/** Danh sách file sẽ ghi khi lưu (mục "Dành cho dev") */
-export function plannedFiles(h: Harness): string[] {
-  const on = specs('', h).filter((s) => ruleOn(h, s.rule));
-  return [HARNESS_FILE, ...on.map((s) => path.join(SCRIPTS_DIR, s.file)), AGENT_SETTINGS, path.join('.claude', 'settings.json')];
-}
-
 /**
  * Lưu quy trình: ghi .webtool/harness.json, script của các luật đang bật, settings cho Agent,
  * và khai báo hook trong .claude/settings.json (chỉ thay phần của quy trình, hook khác giữ nguyên).
@@ -275,6 +269,12 @@ export async function saveHarness(repo: string, h: Harness): Promise<string[]> {
   const agentSettings = withHarness({}, on, (s) => shq(path.join(repo, SCRIPTS_DIR, s.file)));
   await writeAtomic(path.join(repo, AGENT_SETTINGS), `${JSON.stringify(agentSettings, null, 2)}\n`);
   written.push(AGENT_SETTINGS);
+  // settings cho Agent chứa đường dẫn của máy này, log token là dữ liệu chạy: không đưa vào git
+  const ignore = path.join(repo, '.webtool', '.gitignore');
+  if (!(await exists(ignore))) {
+    await writeAtomic(ignore, '# Web Tool: file riêng của máy, không commit\nharness/agent-settings.json\nusage.log\n');
+    written.push(path.join('.webtool', '.gitignore'));
+  }
 
   const settingsPath = path.join(repo, '.claude', 'settings.json');
   let settings: Settings = {};

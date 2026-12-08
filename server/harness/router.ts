@@ -1,7 +1,7 @@
 import { type Request, type Response, Router } from 'express';
-import { normalizeHarness } from '../../shared/harness.ts';
+import { normalizeHarness, plannedFiles } from '../../shared/harness.ts';
 import { readRepos } from '../repos.ts';
-import { detectCommands, plannedFiles, readHarness, saveHarness } from './config.ts';
+import { detectCommands, readHarness, saveHarness } from './config.ts';
 
 // API Quy trình (gắn ở /api/harness): đọc cấu hình của repo và lưu (ghi file vào repo, chỉ khi bấm Lưu).
 
