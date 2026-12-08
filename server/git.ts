@@ -188,17 +188,26 @@ export async function switchBranch(root: string, name: string, mode: 'local' | '
 
 export type SyncAction = 'push' | 'pull' | 'fetch';
 
+/** Push chờ lâu hơn: hook pre-push của repo có thể build, chạy test… */
+export const PUSH_TIMEOUT = 10 * 60_000;
+
 /**
  * Đồng bộ nhánh đang đứng với origin. Nhánh chưa có upstream thì push kèm -u origin <nhánh>.
  * Pull chỉ fast-forward để không tự tạo merge commit. Không bao giờ --force.
  */
 export async function syncBranch(root: string, action: SyncAction): Promise<string> {
-  const run = async (args: string[]) => {
+  const run = async (args: string[], timeout = 120_000) => {
     const { stdout, stderr } = await execFileAsync('git', args, {
       cwd: root,
-      timeout: 120_000,
-      // Không cho git hỏi mật khẩu: không có ai trả lời, lệnh sẽ treo tới hết giờ
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
+      timeout,
+      maxBuffer: 16 * 1024 * 1024,
+      // Không cho git/ssh hỏi mật khẩu: không có ai trả lời, lệnh sẽ treo tới hết giờ
+      env: {
+        ...process.env,
+        GIT_TERMINAL_PROMPT: '0',
+        GCM_INTERACTIVE: 'never',
+        GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? 'ssh -o BatchMode=yes',
+      },
     });
     return `${stdout}${stderr}`.trim();
   };
@@ -209,10 +218,10 @@ export async function syncBranch(root: string, action: SyncAction): Promise<stri
       () => true,
       () => false,
     );
-    if (hasUpstream) return await run(['push']);
+    if (hasUpstream) return await run(['push'], PUSH_TIMEOUT);
     const branch = (await run(['symbolic-ref', '--short', '--quiet', 'HEAD']).catch(() => '')).trim();
     if (!branch) throw new Error('Không đứng trên nhánh nào nên không đẩy được');
-    return await run(['push', '-u', 'origin', branch]);
+    return await run(['push', '-u', 'origin', branch], PUSH_TIMEOUT);
   } catch (err) {
     throw new Error(gitErrorMessage(err));
   }

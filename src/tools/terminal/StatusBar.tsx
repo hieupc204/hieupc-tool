@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { type AgentState, agentLabel, DOT_LABELS, type DotState, formatDuration, isAgentActive, type Usage } from './agent.ts';
 import { useNow } from './AgentPanel.tsx';
 import { BranchMenu } from './BranchMenu.tsx';
 import type { ReviewResult } from './review.ts';
 import { SyncMenu } from './SyncMenu.tsx';
+import { clearSyncResult, useSyncJob } from './syncJobs.ts';
 import { usageLevel } from './TerminalSettings.tsx';
 
 // Thanh dưới terminal: powerline nhánh git → thư mục, số file thay đổi, ahead/behind so với origin (bấm để push/pull),
@@ -49,6 +50,10 @@ const BRANCH_ICON = (
   </svg>
 );
 
+const SYNC_ICON = { push: '↑ đẩy', pull: '↓ kéo', fetch: '⟳ lấy' } as const;
+const DONE_SHORT = { push: 'đã đẩy', pull: 'đã kéo', fetch: 'đã lấy mới' } as const;
+const FAIL_SHORT = { push: 'đẩy lỗi', pull: 'kéo lỗi', fetch: 'lấy lỗi' } as const;
+
 export function StatusBar({ result, cwd, home, onSwitched, agent, dot, onOpenAgent, usage, onOpenUsage }: Props) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [syncOpen, setSyncOpen] = useState(false);
@@ -56,6 +61,23 @@ export function StatusBar({ result, cwd, home, onSwitched, agent, dot, onOpenAge
   const repo = result?.root ? result : null;
   const active = isAgentActive(agent);
   const now = useNow(active);
+  const syncJob = useSyncJob(repo?.root ?? null);
+  const syncing = !!syncJob && !syncJob.result;
+  const syncNow = useNow(syncing);
+  const syncRoot = repo?.root ?? null;
+  const syncOk = syncJob?.result?.ok;
+
+  // Đẩy/kéo xong mà menu đã đóng: báo trên nút vài giây (thành công) hoặc tới khi mở xem (lỗi)
+  useEffect(() => {
+    if (!syncRoot || syncOpen || syncOk !== true) return;
+    const timer = setTimeout(() => clearSyncResult(syncRoot), 8000);
+    return () => clearTimeout(timer);
+  }, [syncRoot, syncOpen, syncOk]);
+
+  const closeSync = () => {
+    setSyncOpen(false);
+    if (syncRoot) clearSyncResult(syncRoot);
+  };
 
   const branch = repo ? (repo.branch ?? repo.base.slice(0, 7)) : null;
   const added = repo ? repo.files.filter((f) => f.status === 'A' || f.status === '?').length : 0;
@@ -107,13 +129,21 @@ export function StatusBar({ result, cwd, home, onSwitched, agent, dot, onOpenAge
           {deleted > 0 && <span className="d">-{deleted}</span>}
           {(repo.upstream || repo.branch) && (
             <button
-              className={`sync-btn${repo.upstream?.ahead || !repo.upstream ? ' has-out' : ''}`}
-              title="Đẩy / kéo code với origin"
+              className={`sync-btn${repo.upstream?.ahead || !repo.upstream ? ' has-out' : ''}${syncing ? ' is-busy' : ''}${syncJob?.result ? (syncJob.result.ok ? ' is-ok' : ' is-err') : ''}`}
+              title={syncJob?.result && !syncJob.result.ok ? `Lỗi: ${syncJob.result.text}` : 'Đẩy / kéo code với origin'}
               aria-haspopup="dialog"
               aria-expanded={syncOpen}
-              onClick={() => setSyncOpen((v) => !v)}
+              onClick={() => (syncOpen ? closeSync() : setSyncOpen(true))}
             >
-              {repo.upstream ? `↑${repo.upstream.ahead} ↓${repo.upstream.behind}` : '↑ chưa đẩy'}
+              {syncing && syncJob
+                ? `${SYNC_ICON[syncJob.action]} ${Math.max(0, Math.round((syncNow - syncJob.startedAt) / 1000))}s…`
+                : syncJob?.result
+                  ? syncJob.result.ok
+                    ? `✓ ${DONE_SHORT[syncJob.action]}`
+                    : `✗ ${FAIL_SHORT[syncJob.action]}`
+                  : repo.upstream
+                    ? `↑${repo.upstream.ahead} ↓${repo.upstream.behind}`
+                    : '↑ chưa đẩy'}
             </button>
           )}
         </span>
@@ -125,7 +155,7 @@ export function StatusBar({ result, cwd, home, onSwitched, agent, dot, onOpenAge
           branch={repo.branch}
           upstream={repo.upstream ?? null}
           dirty={repo.total > 0}
-          onClose={() => setSyncOpen(false)}
+          onClose={closeSync}
           onDone={onSwitched}
         />
       )}

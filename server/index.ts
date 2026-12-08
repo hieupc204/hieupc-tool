@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { createAgentApiRouter, createAgentHookRouter } from './agent.ts';
 import { createFsRouter } from './fs.ts';
+import { PUSH_TIMEOUT } from './git.ts';
 import { createReposRouter } from './repos.ts';
 import { createReviewRouter } from './review.ts';
 import { createSessionLogRouter, warmSessionLog } from './sessionLog.ts';
@@ -51,6 +52,8 @@ if (process.env.NODE_ENV === 'production' && existsSync(distDir)) {
 }
 
 const server = createServer(app);
+// Mặc định Node cắt yêu cầu sau 5 phút; push có hook pre-push chạy lâu cần chờ tới hết PUSH_TIMEOUT
+server.requestTimeout = PUSH_TIMEOUT + 60_000;
 attachTerminal(server);
 
 server.listen(PORT, HOST, () => {

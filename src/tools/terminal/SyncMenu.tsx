@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
-import { reviewApi, type SyncAction } from './review.ts';
+import { useEffect, useRef } from 'react';
+import { useNow } from './AgentPanel.tsx';
+import type { SyncAction } from './review.ts';
+import { startSync, useSyncJob } from './syncJobs.ts';
 
 // Menu đẩy / kéo code với origin, mở từ ô ↑↓ trên thanh trạng thái
 
@@ -15,12 +17,15 @@ interface Props {
 }
 
 const BUSY_LABEL: Record<SyncAction, string> = { push: 'Đang đẩy…', pull: 'Đang kéo…', fetch: 'Đang lấy…' };
-const DONE_LABEL: Record<SyncAction, string> = { push: 'Đã đẩy lên origin', pull: 'Đã kéo về', fetch: 'Đã lấy mới từ origin' };
 
 export function SyncMenu({ root, branch, upstream, dirty, onClose, onDone }: Props) {
   const menuRef = useRef<HTMLDivElement>(null);
-  const [busy, setBusy] = useState<SyncAction | null>(null);
-  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  // Việc chạy giữ ở syncJobs: đóng menu giữa chừng thì mở lại vẫn thấy tiến độ / kết quả
+  const job = useSyncJob(root);
+  const busy = job && !job.result ? job.action : null;
+  const result = job?.result ?? null;
+  const now = useNow(busy !== null);
+  const elapsed = job && busy ? Math.max(0, Math.round((now - job.startedAt) / 1000)) : 0;
 
   useEffect(() => {
     const onDown = (event: PointerEvent) => {
@@ -38,20 +43,8 @@ export function SyncMenu({ root, branch, upstream, dirty, onClose, onDone }: Pro
     };
   }, [onClose]);
 
-  const run = async (action: SyncAction) => {
-    if (busy) return;
-    setBusy(action);
-    setResult(null);
-    try {
-      await reviewApi.sync(root, action);
-      setResult({ ok: true, text: DONE_LABEL[action] });
-      onDone();
-    } catch (err) {
-      setResult({ ok: false, text: err instanceof Error ? err.message : String(err) });
-    } finally {
-      setBusy(null);
-    }
-  };
+  const run = (action: SyncAction) => startSync(root, action, onDone);
+  const busyLabel = (action: SyncAction) => `${BUSY_LABEL[action]} ${elapsed}s`;
 
   const ahead = upstream?.ahead ?? 0;
   const behind = upstream?.behind ?? 0;
@@ -76,23 +69,31 @@ export function SyncMenu({ root, branch, upstream, dirty, onClose, onDone }: Pro
         >
           <span className="branch-check">↑</span>
           <span className="branch-name">Đẩy lên (push)</span>
-          <span className="branch-tag">{busy === 'push' ? BUSY_LABEL.push : pushHint}</span>
+          <span className="branch-tag">{busy === 'push' ? busyLabel('push') : pushHint}</span>
         </button>
         <button className="branch-item" disabled={busy !== null || !upstream || behind === 0} onClick={() => void run('pull')}>
           <span className="branch-check">↓</span>
           <span className="branch-name">Kéo về (pull)</span>
           <span className="branch-tag">
-            {busy === 'pull' ? BUSY_LABEL.pull : !upstream ? 'Chưa có upstream' : behind > 0 ? `${behind} commit mới · chỉ fast-forward` : 'Đã mới nhất'}
+            {busy === 'pull' ? busyLabel('pull') : !upstream ? 'Chưa có upstream' : behind > 0 ? `${behind} commit mới · chỉ fast-forward` : 'Đã mới nhất'}
           </span>
         </button>
         <button className="branch-item" disabled={busy !== null} onClick={() => void run('fetch')}>
           <span className="branch-check">⟳</span>
           <span className="branch-name">Lấy mới (fetch)</span>
-          <span className="branch-tag">{busy === 'fetch' ? BUSY_LABEL.fetch : 'Cập nhật số ↑↓'}</span>
+          <span className="branch-tag">{busy === 'fetch' ? busyLabel('fetch') : 'Cập nhật số ↑↓'}</span>
         </button>
       </div>
       {dirty && <p className="branch-note">Còn thay đổi chưa commit: push chỉ đẩy phần đã commit.</p>}
-      {result && <p className={result.ok ? 'sync-ok' : 'branch-error'}>{result.text}</p>}
+      {busy === 'push' && elapsed >= 5 && (
+        <p className="branch-note">Đang chờ git (hook pre-push có thể build, chạy kiểm tra…). Đóng menu vẫn chạy tiếp.</p>
+      )}
+      {result && (
+        <p className={result.ok ? 'sync-ok' : 'branch-error sync-error'}>
+          {result.ok ? '✓ ' : '✗ '}
+          {result.text}
+        </p>
+      )}
     </div>
   );
 }
