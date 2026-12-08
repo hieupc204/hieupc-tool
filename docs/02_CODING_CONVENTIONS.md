@@ -25,7 +25,8 @@
 
 ## Test
 
-- `npm test`: `node --test` qua tsx, file `server/**/*.test.ts`. Hiện có `server/std/std.test.ts`, `server/parallel/parallel.test.ts` (thay pty bằng bản giả, không chạy claude thật).
+- `npm test`: `node --test` qua tsx, file `server/**/*.test.ts`. Hiện có `server/std/std.test.ts`, `server/parallel/parallel.test.ts`, `give.test.ts` (PRD, Jira), `split.test.ts` (yêu cầu nhiều việc), `review.test.ts` (Review diff), `server/harness/harness.test.ts` (quy trình, script hook), `server/preview/preview.test.ts` (proxy, source map). Pty, `claude -p`, fetch Jira và phiên terminal đều thay bằng bản giả, không chạy claude thật.
+- Server http / websocket mở trong test phải đóng hết ở `after` (kể cả socket đã nâng cấp), không thì `npm test` treo.
 - Test tạo repo git tạm trong thư mục tạm, không đụng repo thật.
 - Tên test ghi mã task/luật (vd. `STD-05 …`) để truy ngược về `docs/tasks/`.
 - Chưa có test cho giao diện; trước khi báo xong chạy thêm `npm run typecheck`.
