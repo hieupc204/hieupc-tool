@@ -54,6 +54,8 @@ import { ParallelView } from './parallel/ParallelView.tsx';
 import { HarnessView } from './harness/HarnessView.tsx';
 import { ReviewDiffView } from './reviewdiff/ReviewDiffView.tsx';
 import type { ReviewTarget } from './reviewdiff/api.ts';
+import { PreviewView } from './preview/PreviewView.tsx';
+import { parseAddress, previewApi, savedAddress } from './preview/api.ts';
 import './parallel/parallel.css';
 
 /** Ghi nhớ nhỏ trong trình duyệt (panel đang mở view nào, cỡ chữ…); lỗi thì dùng mặc định */
@@ -700,9 +702,34 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
   const [harnessOpen, setHarnessOpen] = useState(false);
   /** Màn Review diff đang mở cho Agent / tab nào */
   const [reviewTarget, setReviewTarget] = useState<ReviewTarget | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewLive, setPreviewLive] = useState(false);
   const activeAgent = activeSession?.agentId ? (parallel.agents.find((a) => a.id === activeSession.agentId) ?? null) : null;
   /** Phiên chính của repo: tab đầu tiên ở repo này không phải tab Agent */
   const mainSession = sessions.find((s) => !s.agentId && s.cwd && repoOfPath(s.cwd) === currentRepo);
+  /** Thư mục Xem trước theo: worktree của Agent đang xem, không thì repo */
+  const previewRoot = activeAgent?.worktree ?? currentRepo ?? null;
+
+  // Chấm xanh trên nút Xem trước: dev server đã nhập cho thư mục này đang chạy
+  useEffect(() => {
+    const address = previewRoot ? parseAddress(savedAddress(previewRoot).url ?? '') : null;
+    if (!address) {
+      setPreviewLive(false);
+      return;
+    }
+    let alive = true;
+    const check = () =>
+      previewApi
+        .status(address.port)
+        .then((r) => alive && setPreviewLive(r.live))
+        .catch(() => alive && setPreviewLive(false));
+    void check();
+    const timer = setInterval(() => void check(), 10_000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [previewRoot, previewOpen]);
 
   /** Mở tab terminal của Agent: có rồi thì chuyển sang; pty đổi (chạy lại) thì mở lại cho đúng pty */
   const openAgentTab = (agent: AgentView) => {
@@ -1068,14 +1095,14 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
         quick={{
           agentCount: openAgents.length,
           waitCount: openAgents.filter((a) => a.status === 'wait').length,
-          previewLive: false,
+          previewLive,
           onReview: () => {
             // Tab Agent: diff nhánh Agent so với nhánh gốc; tab thường: thay đổi chưa commit
             if (activeSession?.agentId) setReviewTarget({ agent: activeSession.agentId });
             else if (activeSession?.serverId) setReviewTarget({ session: activeSession.serverId });
             else setPanelView('changes');
           },
-          onPreview: null,
+          onPreview: previewRoot ? () => setPreviewOpen(true) : null,
           onParallel: openParallel,
         }}
       />
@@ -1090,6 +1117,14 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
           onOpenHarness={() => setHarnessOpen(true)}
           covered={harnessOpen}
           {...agentCallbacks}
+        />
+      )}
+      {previewOpen && previewRoot && (
+        <PreviewView
+          root={previewRoot}
+          title={activeAgent ? activeAgent.taskId : (repos.find((r) => r.path === currentRepo)?.name ?? previewRoot)}
+          sessionId={activeSession?.serverId ?? null}
+          onClose={() => setPreviewOpen(false)}
         />
       )}
       {reviewTarget && (

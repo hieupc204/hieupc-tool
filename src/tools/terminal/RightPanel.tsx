@@ -243,7 +243,7 @@ export function RightPanel(props: Props) {
       </button>
       <button
         className="ib"
-        title={quick.onPreview ? 'Xem trước trực tiếp' : 'Xem trước trực tiếp: chưa có ở bản này'}
+        title={quick.onPreview ? 'Xem trước trực tiếp' : 'Xem trước trực tiếp: mở terminal ở một repo đã lưu'}
         aria-label="Xem trước"
         disabled={!quick.onPreview}
         onClick={() => quick.onPreview?.()}

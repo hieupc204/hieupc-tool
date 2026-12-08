@@ -8,6 +8,8 @@ import { createFsRouter } from './fs.ts';
 import { PUSH_TIMEOUT } from './git.ts';
 import { createHarnessRouter } from './harness/router.ts';
 import { createParallelRouter } from './parallel/router.ts';
+import { createPreviewRouter } from './preview/router.ts';
+import { blockPort } from './preview/proxy.ts';
 import { createReposRouter } from './repos.ts';
 import { createReviewRouter } from './review.ts';
 import { createSessionLogRouter, warmSessionLog } from './sessionLog.ts';
@@ -21,6 +23,8 @@ import { createUploadsRouter } from './uploads.ts';
 // Mặc định chỉ nghe trên loopback: tool này mở shell nên không được lộ ra mạng.
 const HOST = process.env.HOST || '127.0.0.1';
 const PORT = Number(process.env.PORT) || 3001;
+// Xem trước không được trỏ proxy vào chính Web Tool
+blockPort(PORT);
 
 const app = express();
 
@@ -48,6 +52,7 @@ startTokenUsageScanner();
 app.use('/api/sessions', createSessionLogRouter());
 app.use('/api/parallel', createParallelRouter());
 app.use('/api/harness', createHarnessRouter());
+app.use('/api/preview', createPreviewRouter());
 app.use('/api', createStdRouter());
 warmSessionLog();
 

@@ -15,6 +15,7 @@ Object.assign(process.env, { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_
 
 const manager = await import('./manager.ts');
 const board = await import('./reviewBoard.ts');
+const { askIO } = await import('./ask.ts');
 
 manager.setDataFile(path.join(tmp, 'parallel.json'));
 board.setReviewDataFile(path.join(tmp, 'review.json'));
@@ -52,7 +53,7 @@ describe('AGT-11 Review diff', () => {
     const transcript = path.join(tmp, 'transcript.jsonl');
     const typed: string[] = [];
     board.reviewIO.cwdOf = async () => root;
-    board.reviewIO.write = (_id, data) => {
+    askIO.write = (_id, data) => {
       typed.push(data);
       return true;
     };

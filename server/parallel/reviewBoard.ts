@@ -7,11 +7,11 @@ import { promisify } from 'node:util';
 import { buildFlow } from './flow.ts';
 import { readHarness } from '../harness/config.ts';
 import { fileDiff, isInside, listChanges, repoRoot } from '../review.ts';
-import { getSessionCwd, isDirectory, onAgentChange, sessionTranscript, writeToSession } from '../terminal.ts';
+import { getSessionCwd, isDirectory, onAgentChange, sessionTranscript } from '../terminal.ts';
 import { claudeRunner, extractJson } from './claudeRun.ts';
-import { agentForPty, approveAgent, checkAgent, feedbackAgent, getAgent, ParallelError, runCommands } from './manager.ts';
+import { agentForPty, approveAgent, checkAgent, getAgent, ParallelError, runCommands } from './manager.ts';
 import type { AgentRecord } from './queue.ts';
-import { allowPrompt } from './split.ts';
+import { askClaude } from './ask.ts';
 import { lastAssistantText } from './transcript.ts';
 
 // Bảng Review diff (AGT-11, mục 10): diff của nhánh Agent so với nhánh gốc (hoặc thay đổi chưa commit của phiên chính),
@@ -92,7 +92,6 @@ interface Resolved {
 /** Test thay để không cần phiên terminal thật */
 export const reviewIO = {
   cwdOf: (sessionId: string) => getSessionCwd(sessionId),
-  write: writeToSession,
   transcriptOf: sessionTranscript,
 };
 
@@ -196,15 +195,7 @@ export async function sendComments(target: Target): Promise<number> {
   const drafts = board.comments.filter((c) => c.status === 'draft');
   if (!drafts.length) throw new ParallelError(400, 'Chưa có bình luận nháp');
   if (!r.sessionId) throw new ParallelError(409, 'Agent không còn chạy, chưa gửi được');
-  const text = commentsPrompt(drafts);
-  if (r.agent && r.agent.phase === 'live') {
-    // Agent theo quy trình: quay về bước viết code, sửa xong đi lại cổng test
-    await feedbackAgent(r.agent.id, text);
-  } else {
-    allowPrompt(r.sessionId, text);
-    if (!reviewIO.write(r.sessionId, `\x1b[200~${text}\x1b[201~`)) throw new ParallelError(409, 'Phiên terminal đã đóng');
-    setTimeout(() => reviewIO.write(r.sessionId!, '\r'), 120);
-  }
+  await askClaude(r.sessionId, commentsPrompt(drafts));
   for (const c of drafts) c.status = 'fixing';
   board.fixingIn = r.sessionId;
   fixing.set(r.sessionId, r.key);
