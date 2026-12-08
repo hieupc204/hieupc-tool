@@ -52,6 +52,8 @@ import { type AgentView, isOpen, useParallel } from './parallel/api.ts';
 import { AgentInfo, AgentList } from './parallel/AgentList.tsx';
 import { ParallelView } from './parallel/ParallelView.tsx';
 import { HarnessView } from './harness/HarnessView.tsx';
+import { ReviewDiffView } from './reviewdiff/ReviewDiffView.tsx';
+import type { ReviewTarget } from './reviewdiff/api.ts';
 import './parallel/parallel.css';
 
 /** Ghi nhớ nhỏ trong trình duyệt (panel đang mở view nào, cỡ chữ…); lỗi thì dùng mặc định */
@@ -696,6 +698,8 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
   const parallel = useParallel(currentRepo, active);
   const [parallelOpen, setParallelOpen] = useState(false);
   const [harnessOpen, setHarnessOpen] = useState(false);
+  /** Màn Review diff đang mở cho Agent / tab nào */
+  const [reviewTarget, setReviewTarget] = useState<ReviewTarget | null>(null);
   const activeAgent = activeSession?.agentId ? (parallel.agents.find((a) => a.id === activeSession.agentId) ?? null) : null;
   /** Phiên chính của repo: tab đầu tiên ở repo này không phải tab Agent */
   const mainSession = sessions.find((s) => !s.agentId && s.cwd && repoOfPath(s.cwd) === currentRepo);
@@ -724,12 +728,7 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
       setParallelOpen(false);
       openAgentTab(agent);
     },
-    onReviewDiff: (agent: AgentView) => {
-      setParallelOpen(false);
-      openAgentTab(agent);
-      setPanelView('changes');
-      setPanelCollapsed(false);
-    },
+    onReviewDiff: (agent: AgentView) => setReviewTarget({ agent: agent.id }),
     onChanged: () => void parallel.refresh(),
   };
 
@@ -1071,8 +1070,10 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
           waitCount: openAgents.filter((a) => a.status === 'wait').length,
           previewLive: false,
           onReview: () => {
-            setPanelView('changes');
-            setPanelCollapsed(false);
+            // Tab Agent: diff nhánh Agent so với nhánh gốc; tab thường: thay đổi chưa commit
+            if (activeSession?.agentId) setReviewTarget({ agent: activeSession.agentId });
+            else if (activeSession?.serverId) setReviewTarget({ session: activeSession.serverId });
+            else setPanelView('changes');
           },
           onPreview: null,
           onParallel: openParallel,
@@ -1089,6 +1090,16 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
           onOpenHarness={() => setHarnessOpen(true)}
           covered={harnessOpen}
           {...agentCallbacks}
+        />
+      )}
+      {reviewTarget && (
+        <ReviewDiffView
+          target={reviewTarget}
+          onClose={() => {
+            setReviewTarget(null);
+            void review.refresh();
+          }}
+          onChanged={() => void parallel.refresh()}
         />
       )}
       {harnessOpen && currentRepo && (

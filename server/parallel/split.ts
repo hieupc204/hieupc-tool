@@ -46,6 +46,11 @@ export const splitIO = {
 /** Tìm repo đã lưu chứa thư mục (test thay) */
 export const splitRepoLookup = { find: (cwd: string) => repoFor(cwd) };
 
+/** Prompt Web Tool tự gửi (bình luận review…): không tách thành nhiều việc */
+export function allowPrompt(sessionId: string, prompt: string): void {
+  allowOnce.set(sessionId, norm(prompt));
+}
+
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
 
 async function repoFor(cwd: string): Promise<string | null> {

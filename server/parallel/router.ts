@@ -19,6 +19,7 @@ import {
 } from './manager.ts';
 import { TASK_ID } from './tasks.ts';
 import { chooseSplit, dismissSplit, setSplitAgents } from './split.ts';
+import { addComment, approveReview, removeComment, reviewFile, reviewState, runChecks, sendComments, summarize, type Target } from './reviewBoard.ts';
 import { cancelJob, getJob, listDocs, matchExisting, saveDrafts, type SplitOptions, startSplit } from './prd.ts';
 import { fetchIssues, proposeAcceptance, publicJiraConfig, saveJiraConfig } from './jira.ts';
 import type { TaskDraft } from '../../shared/taskDraft.ts';
@@ -252,6 +253,78 @@ export function createParallelRouter(): Router {
     handle(async (req, res) => {
       dismissSplit(String(req.params.session));
       res.json({ ok: true });
+    }),
+  );
+
+  // ---- Review diff (AGT-11): đích là ?agent=<id> hoặc ?session=<id phiên terminal> ----
+
+  const targetOf = (src: Record<string, unknown> | undefined): Target => {
+    const agent = typeof src?.agent === 'string' && src.agent ? src.agent : null;
+    const session = typeof src?.session === 'string' && src.session ? src.session : null;
+    if (agent) return { agent };
+    if (session) return { session };
+    throw new ParallelError(400, 'Thiếu agent hoặc session');
+  };
+
+  router.get(
+    '/review',
+    handle(async (req, res) => {
+      res.json(await reviewState(targetOf(req.query)));
+    }),
+  );
+
+  router.get(
+    '/review/file',
+    handle(async (req, res) => {
+      const file = typeof req.query.file === 'string' ? req.query.file : '';
+      const oldPath = typeof req.query.oldPath === 'string' && req.query.oldPath ? req.query.oldPath : null;
+      const context = Math.min(Math.max(Math.trunc(Number(req.query.context)) || 3, 0), 1_000_000);
+      res.json({ diff: await reviewFile(targetOf(req.query), file, oldPath, context) });
+    }),
+  );
+
+  router.post(
+    '/review/comments',
+    handle(async (req, res) => {
+      const { file, line, text } = req.body ?? {};
+      if (typeof file !== 'string' || !Number.isInteger(line) || line < 1 || typeof text !== 'string') throw new ParallelError(400, 'Thiếu file, dòng hoặc nội dung');
+      res.json({ comment: await addComment(targetOf(req.body), file, line, text) });
+    }),
+  );
+
+  router.delete(
+    '/review/comments/:id',
+    handle(async (req, res) => {
+      await removeComment(targetOf(req.query), String(req.params.id));
+      res.json({ ok: true });
+    }),
+  );
+
+  router.post(
+    '/review/send',
+    handle(async (req, res) => {
+      res.json({ sent: await sendComments(targetOf(req.body)) });
+    }),
+  );
+
+  router.post(
+    '/review/checks',
+    handle(async (req, res) => {
+      res.json({ checks: await runChecks(targetOf(req.body)) });
+    }),
+  );
+
+  router.post(
+    '/review/summary',
+    handle(async (req, res) => {
+      res.json({ summary: await summarize(targetOf(req.body)) });
+    }),
+  );
+
+  router.post(
+    '/review/approve',
+    handle(async (req, res) => {
+      res.json(await approveReview(targetOf(req.body), typeof req.body?.message === 'string' ? req.body.message : ''));
     }),
   );
 

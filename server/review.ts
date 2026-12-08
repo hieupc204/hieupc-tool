@@ -46,7 +46,7 @@ export interface ChangedFile {
   version: string;
 }
 
-async function repoRoot(dir: string): Promise<string | null> {
+export async function repoRoot(dir: string): Promise<string | null> {
   try {
     return (await git(dir, ['rev-parse', '--show-toplevel'])).replace(/\n$/, '') || null;
   } catch {
@@ -100,8 +100,9 @@ async function countNewLines(root: string, file: string): Promise<number | null>
 
 const DIFF_FLAGS = ['--no-ext-diff', '--no-textconv', '--no-color', '--find-renames'];
 
-async function listChanges(root: string) {
-  const base = await baseOf(root);
+/** baseRef: mốc so sánh (mặc định HEAD = thay đổi chưa commit; Agent dùng điểm tách khỏi nhánh gốc) */
+export async function listChanges(root: string, baseRef?: string) {
+  const base = baseRef ?? (await baseOf(root));
   const [branch, nameStatus, numstat, untracked, upstream] = await Promise.all([
     branchOf(root),
     git(root, ['diff', ...DIFF_FLAGS, '--name-status', '-z', base]),
@@ -152,7 +153,7 @@ async function listChanges(root: string) {
 }
 
 /** context: số dòng không đổi hiện quanh mỗi đoạn thay đổi (mặc định của git là 3; số lớn = cả file) */
-async function fileDiff(root: string, file: string, oldPath: string | null, context = 3): Promise<string> {
+export async function fileDiff(root: string, file: string, oldPath: string | null, context = 3, baseRef?: string): Promise<string> {
   const flags = [...DIFF_FLAGS, `-U${context}`];
   const untracked = await git(root, ['ls-files', '--others', '--exclude-standard', '-z', '--', file]);
   if (untracked.split('\0').includes(file)) {
@@ -167,12 +168,12 @@ async function fileDiff(root: string, file: string, oldPath: string | null, cont
       throw err;
     }
   }
-  const base = await baseOf(root);
+  const base = baseRef ?? (await baseOf(root));
   return git(root, ['diff', ...flags, base, '--', ...(oldPath ? [oldPath] : []), file], MAX_DIFF_BYTES);
 }
 
 /** Đường dẫn tương đối nằm trong repo; không cho trỏ ra ngoài bằng .. hay đường dẫn tuyệt đối */
-function isInside(root: string, file: string): boolean {
+export function isInside(root: string, file: string): boolean {
   const relative = path.relative(root, path.resolve(root, file));
   return Boolean(relative) && !path.isAbsolute(file) && relative.split(path.sep)[0] !== '..';
 }
