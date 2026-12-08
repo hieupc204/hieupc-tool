@@ -10,6 +10,7 @@ import {
   DOT_LABELS,
   type DotState,
   isAgentActive,
+  taskTitle,
   type TurnRecord,
   type Usage,
 } from './agent.ts';
@@ -47,6 +48,10 @@ import {
 import { type AttentionReason, type SessionStatus, type Slot, TerminalView } from './TerminalView.tsx';
 import { loadTheme, saveTheme, type TerminalTheme } from './themes.ts';
 import { useReview } from './useReview.ts';
+import { type AgentView, isOpen, useParallel } from './parallel/api.ts';
+import { AgentInfo, AgentList } from './parallel/AgentList.tsx';
+import { ParallelView } from './parallel/ParallelView.tsx';
+import './parallel/parallel.css';
 
 /** Ghi nhớ nhỏ trong trình duyệt (panel đang mở view nào, cỡ chữ…); lỗi thì dùng mặc định */
 function loadPref<T>(key: string, fallback: T, valid: (value: unknown) => boolean): T {
@@ -105,7 +110,19 @@ interface Session {
   side: PaneIndex;
   /** Lệnh chạy ngay khi shell mới sẵn sàng (vd. `claude --resume <id>` từ Log phiên); chạy xong thì bỏ */
   startCommand?: string;
+  /** Tab terminal của Agent chạy song song (id Agent) */
+  agentId?: string;
+  /** Tab nối vào đúng pty của Agent: đóng tab chỉ ẩn, Agent vẫn chạy */
+  agentOwned?: boolean;
+  /** Repo gốc của Agent (worktree nằm ngoài thư mục repo) */
+  repo?: string;
 }
+
+/** Các trường của tab được lưu để tải lại trang vẫn mở lại đúng */
+const SAVED_FIELDS = ['id', 'title', 'cwd', 'serverId', 'side', 'agentId', 'agentOwned', 'repo'] as const;
+type SavedSession = Pick<Session, (typeof SAVED_FIELDS)[number]>;
+const savedOf = (s: SavedSession): SavedSession =>
+  Object.fromEntries(SAVED_FIELDS.map((k) => [k, s[k]])) as unknown as SavedSession;
 
 /** Tab đang được chọn của mỗi ô: [trái, phải]. null = ô đó chưa có tab nào. */
 type Panes = [number | null, number | null];
@@ -162,7 +179,7 @@ function loadLayout(): Layout {
     if (!raw || !Array.isArray(raw.sessions) || !Array.isArray(raw.shown)) return DEFAULT_LAYOUT;
     const sessions: Session[] = raw.sessions
       .filter((s) => Number.isInteger(s.id) && typeof s.title === 'string' && (s.side === 0 || s.side === 1))
-      .map(({ id, title, cwd, serverId, side }) => ({ id, title, cwd, serverId, side, status: 'connecting' }));
+      .map((s): Session => ({ ...savedOf(s), status: 'connecting' }));
     const ids = new Set(sessions.map((s) => s.id));
     const pick = (id: unknown, side: PaneIndex) =>
       typeof id === 'number' && ids.has(id) ? id : (sessions.find((s) => s.side === side)?.id ?? null);
@@ -181,7 +198,7 @@ function loadLayout(): Layout {
 
 function saveLayout(layout: Layout): void {
   try {
-    const sessions = layout.sessions.map(({ id, title, cwd, serverId, side }) => ({ id, title, cwd, serverId, side }));
+    const sessions = layout.sessions.map(savedOf);
     localStorage.setItem(LAYOUT_KEY, JSON.stringify({ ...layout, sessions }));
   } catch {
     // Không lưu được thì tải lại trang sẽ mở terminal mới như trước
@@ -204,7 +221,7 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
 
   // Chỉ lưu khi những gì cần để mở lại thay đổi (không lưu theo trạng thái busy/attention)
   const layoutKey = JSON.stringify([
-    sessions.map(({ id, title, cwd, serverId, side }) => [id, title, cwd, serverId, side]),
+    sessions.map(savedOf),
     shown,
     isSplit,
     focusedPane,
@@ -325,7 +342,9 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
     setFocusedPane(session.side);
   };
 
-  const addSession = (init?: Pick<Session, 'title' | 'cwd' | 'startCommand'>, side: PaneIndex = focusedPane) => {
+  type SessionInit = Pick<Session, 'title'> &
+    Partial<Pick<Session, 'cwd' | 'startCommand' | 'serverId' | 'agentId' | 'agentOwned' | 'repo'>>;
+  const addSession = (init?: SessionInit, side: PaneIndex = focusedPane) => {
     const id = nextId.current++;
     setSessions((prev) => [...prev, { title: `Terminal ${id}`, ...init, id, status: 'connecting', side }]);
     setShown((prev) => {
@@ -662,6 +681,84 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
       active: session.id === activeSession?.id,
     }));
 
+  // ---- Agent chạy song song ----
+
+  /** Repo đã lưu chứa thư mục này (kể cả worktree của repo); null = không thuộc repo đã lưu */
+  const repoOfPath = (dir: string | undefined): string | null => {
+    if (!dir) return null;
+    const inside = (root: string) => dir === root || dir.startsWith(`${root}/`);
+    const hit =
+      repos.find((r) => inside(r.path)) ?? repos.find((r) => r.worktrees?.some((w) => inside(w.path)));
+    return hit?.path ?? null;
+  };
+  const currentRepo = activeSession?.repo ?? repoOfPath(activeSession?.cwd);
+  const parallel = useParallel(currentRepo, active);
+  const [parallelOpen, setParallelOpen] = useState(false);
+  const activeAgent = activeSession?.agentId ? (parallel.agents.find((a) => a.id === activeSession.agentId) ?? null) : null;
+  /** Phiên chính của repo: tab đầu tiên ở repo này không phải tab Agent */
+  const mainSession = sessions.find((s) => !s.agentId && s.cwd && repoOfPath(s.cwd) === currentRepo);
+
+  /** Mở tab terminal của Agent: có rồi thì chuyển sang; pty đổi (chạy lại) thì mở lại cho đúng pty */
+  const openAgentTab = (agent: AgentView) => {
+    const existing = latest.current.sessions.find((s) => s.agentId === agent.id);
+    if (existing && (existing.serverId === agent.ptyId || (!agent.ptyId && !existing.agentOwned))) {
+      showSession(existing.id);
+      return;
+    }
+    if (existing) closeSession(existing.id);
+    if (!agent.ptyId && !agent.worktree) return;
+    addSession({
+      title: agent.taskId,
+      cwd: agent.worktree ?? undefined,
+      serverId: agent.ptyId ?? undefined,
+      agentId: agent.id,
+      agentOwned: Boolean(agent.ptyId),
+      repo: agent.repo,
+    });
+  };
+
+  const agentCallbacks = {
+    onOpenTerminal: (agent: AgentView) => {
+      setParallelOpen(false);
+      openAgentTab(agent);
+    },
+    onReviewDiff: (agent: AgentView) => {
+      setParallelOpen(false);
+      openAgentTab(agent);
+      setPanelView('changes');
+      setPanelCollapsed(false);
+    },
+    onChanged: () => void parallel.refresh(),
+  };
+
+  const openParallel = () => {
+    if (!currentRepo) {
+      setRepoError('Mở terminal ở một repo đã lưu để chạy Agent song song.');
+      onSidebarOpen(true);
+      return;
+    }
+    setParallelOpen(true);
+  };
+
+  const openAgents = parallel.agents.filter(isOpen);
+  const agentTop = (
+    <>
+      <AgentList
+        agents={parallel.agents}
+        activeAgentId={activeSession?.agentId ?? null}
+        mainTitle={mainSession?.agent ? taskTitle(mainSession.agent) : (mainSession?.title ?? 'Chưa mở')}
+        mainDot={mainSession ? dotOf(mainSession) : 'idle'}
+        onPickMain={() => {
+          if (mainSession) showSession(mainSession.id);
+          else if (currentRepo) openPath(currentRepo, repos.find((r) => r.path === currentRepo)?.name ?? currentRepo, false);
+        }}
+        onPick={openAgentTab}
+        onOpenOverview={openParallel}
+      />
+      {activeAgent && <AgentInfo agent={activeAgent} agents={parallel.agents} cb={agentCallbacks} />}
+    </>
+  );
+
   const slotOf = (id: number): Slot => {
     if (!isSplit) return id === activeId ? 'full' : null;
     if (shown[0] === id) return 'left';
@@ -912,6 +1009,7 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
               onUsage={(next) => setUsage((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next))}
               cwd={session.cwd}
               resumeId={session.serverId}
+              keepAlive={session.agentOwned}
               onFocus={() => setFocusedPane(session.side)}
               onStatus={(status) => patchSession(session.id, { status })}
               onReady={(serverId) => patchSession(session.id, { serverId })}
@@ -963,7 +1061,30 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
         split={isSplit}
         splitTitle={splitTitle}
         onToggleSplit={toggleSplit}
+        agentTop={agentTop}
+        quick={{
+          agentCount: openAgents.length,
+          waitCount: openAgents.filter((a) => a.status === 'wait').length,
+          previewLive: false,
+          onReview: () => {
+            setPanelView('changes');
+            setPanelCollapsed(false);
+          },
+          onPreview: null,
+          onParallel: openParallel,
+        }}
       />
+      {parallelOpen && currentRepo && (
+        <ParallelView
+          repo={currentRepo}
+          repoName={repos.find((r) => r.path === currentRepo)?.name ?? currentRepo}
+          agents={parallel.agents}
+          maxAgents={parallel.maxAgents}
+          error={parallel.error}
+          onClose={() => setParallelOpen(false)}
+          {...agentCallbacks}
+        />
+      )}
       <Fireworks trigger={fireworks.n} text={fireworks.text} />
     </div>
   );

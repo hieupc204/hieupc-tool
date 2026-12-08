@@ -530,6 +530,72 @@ async function handleConnection(ws: WebSocket, req: IncomingMessage): Promise<vo
   for (const raw of pending) ws.emit('message', raw);
 }
 
+// ---- Phiên do server tự mở (Agent chạy song song, xem server/parallel/) ----
+
+export interface DetachedOptions {
+  cwd: string;
+  /** Dòng ghi đầu màn hình (model, task, worktree, nhánh), không phải output của shell */
+  banner?: string;
+  /** Lệnh gõ vào shell ngay khi mở, vd. `claude --model sonnet '/task URL-002'` */
+  command?: string;
+  cols?: number;
+  rows?: number;
+}
+
+/** Mở một phiên shell không gắn trang nào; trang nối vào sau bằng ?session=<id>. Trả về id phiên. */
+export function spawnDetachedSession(opts: DetachedOptions): string {
+  const session = createSession(opts.cwd, opts.cols ?? 120, opts.rows ?? 32);
+  if (opts.banner) {
+    const line = `\x1b[2m${opts.banner}\x1b[0m\r\n\r\n`;
+    session.screen.write(line);
+  }
+  if (opts.command) {
+    // Chờ shell đăng nhập in xong prompt rồi mới gõ lệnh
+    setTimeout(() => {
+      if (sessions.has(session.id)) enqueueInput(session, `${opts.command}\r`);
+    }, 400);
+  }
+  return session.id;
+}
+
+export const isSessionAlive = (id: string) => sessions.has(id);
+
+/** Tắt hẳn shell của phiên (Dừng Agent). Không thấy phiên thì thôi. */
+export function killSessionById(id: string): void {
+  const session = sessions.get(id);
+  if (!session) return;
+  sendTo(session.ws, { type: 'exit', code: 0 });
+  session.ws?.close();
+  killSession(session);
+}
+
+/** Gõ chữ vào phiên (trả lời câu hỏi của Agent từ panel / bảng tổng quan) */
+export function writeToSession(id: string, data: string): boolean {
+  const session = sessions.get(id);
+  if (!session) return false;
+  session.activity.input();
+  enqueueInput(session, data);
+  return true;
+}
+
+/** Trạng thái agent (từ hook) của phiên, null = chưa có claude chạy hoặc phiên đã đóng */
+export const sessionAgent = (id: string): AgentState | null => sessions.get(id)?.agent ?? null;
+
+/** Các dòng cuối có chữ trên màn hình của phiên, bỏ khung trang trí của Claude Code */
+export function sessionTail(id: string, count: number): string[] {
+  const session = sessions.get(id);
+  if (!session) return [];
+  const buffer = session.screen.buffer.active;
+  const bottom = buffer.baseY + session.screen.rows;
+  const out: string[] = [];
+  for (let y = bottom - 1; y >= 0 && out.length < count; y--) {
+    const text = (buffer.getLine(y)?.translateToString(true) ?? '').trimEnd();
+    if (!text.trim() || /^[\s─━│╭╮╰╯┌┐└┘═\-]+$/.test(text)) continue;
+    out.push(text);
+  }
+  return out.reverse();
+}
+
 export function attachTerminal(server: Server): void {
   const wss = new WebSocketServer({ noServer: true });
   wss.on('connection', handleConnection);

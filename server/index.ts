@@ -6,6 +6,7 @@ import express from 'express';
 import { createAgentApiRouter, createAgentHookRouter } from './agent.ts';
 import { createFsRouter } from './fs.ts';
 import { PUSH_TIMEOUT } from './git.ts';
+import { createParallelRouter } from './parallel/router.ts';
 import { createReposRouter } from './repos.ts';
 import { createReviewRouter } from './review.ts';
 import { createSessionLogRouter, warmSessionLog } from './sessionLog.ts';
@@ -41,6 +42,7 @@ app.use('/api/pricing', createPricingRouter(seenModels));
 void loadPrices();
 startTokenUsageScanner();
 app.use('/api/sessions', createSessionLogRouter());
+app.use('/api/parallel', createParallelRouter());
 app.use('/api', createStdRouter());
 warmSessionLog();
 

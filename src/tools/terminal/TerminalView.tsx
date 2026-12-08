@@ -63,6 +63,8 @@ interface Props {
   sendKeys?: { seq: number; data: string };
   /** Mức sử dụng gói Claude server vừa đẩy về */
   onUsage?: (usage: Usage | null) => void;
+  /** Phiên thuộc về Agent chạy song song: đóng tab chỉ ngắt kết nối, không tắt shell */
+  keepAlive?: boolean;
 }
 
 const FONT_FAMILY = '"JetBrains Mono", Menlo, Monaco, "SF Mono", Consolas, monospace';
@@ -269,7 +271,7 @@ export function TerminalView(props: Props) {
       onBell.dispose();
       osc9.dispose();
       osc777.dispose();
-      // Gỡ terminal = người dùng đóng tab này: tắt hẳn shell phía server
+      // Gỡ terminal = người dùng đóng tab này: tắt hẳn shell phía server (trừ phiên của Agent)
       disposedConn = true;
       clearTimeout(retryTimer);
       window.removeEventListener('online', reconnectNow);
@@ -278,7 +280,7 @@ export function TerminalView(props: Props) {
         ws.onclose = null;
         const socket = ws;
         const killAndClose = () => {
-          socket.send(JSON.stringify({ type: 'kill' }));
+          if (!callbacks.current.keepAlive) socket.send(JSON.stringify({ type: 'kill' }));
           socket.close();
         };
         socket.onmessage = null;

@@ -1,4 +1,4 @@
-import { type Dispatch, type PointerEvent, type ReactElement, type SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type Dispatch, type PointerEvent, type ReactElement, type ReactNode, type SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { AgentState, DotState, TurnRecord } from './agent.ts';
 import { AgentView } from './AgentView.tsx';
@@ -132,7 +132,45 @@ interface Props {
   split: boolean;
   splitTitle: string;
   onToggleSplit: () => void;
+  /** Phần chèn lên đầu view Agent: danh sách Agent chạy song song, thẻ Agent đang xem */
+  agentTop?: ReactNode;
+  /** Ba nút chức năng ở đầu panel (mục 3 tài liệu Agent song song) */
+  quick: QuickActions;
 }
+
+export interface QuickActions {
+  /** Số Agent chưa gộp của repo, và số Agent đang chờ bạn */
+  agentCount: number;
+  waitCount: number;
+  /** Dev server của repo đang chạy (chấm xanh) */
+  previewLive: boolean;
+  onReview: () => void;
+  onPreview: (() => void) | null;
+  onParallel: () => void;
+}
+
+const QUICK_ICONS = {
+  review: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+      <path d="M6 3v12M18 9v12M6 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM18 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6z" opacity=".9" />
+      <path d="M3 9h6M15 15h6M18 12v6" />
+    </svg>
+  ),
+  preview: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="13" rx="2" />
+      <path d="M8 21h8M12 17v4" />
+    </svg>
+  ),
+  parallel: (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+      <rect x="3" y="3" width="7" height="7" rx="1.5" />
+      <rect x="14" y="3" width="7" height="7" rx="1.5" />
+      <rect x="3" y="14" width="7" height="7" rx="1.5" />
+      <rect x="14" y="14" width="7" height="7" rx="1.5" />
+    </svg>
+  ),
+};
 
 export function RightPanel(props: Props) {
   const { view, collapsed, result, error } = props;
@@ -188,6 +226,51 @@ export function RightPanel(props: Props) {
     </button>
   );
 
+  const { quick } = props;
+  const quickButtons = (
+    <>
+      <button
+        className={`ib${view === 'changes' ? ' on' : ''}`}
+        title={changeCount > 0 ? `Review diff: ${changeCount} file thay đổi` : 'Review diff: chưa có thay đổi'}
+        aria-label="Review diff"
+        onClick={() => {
+          props.onCollapsedChange(false);
+          quick.onReview();
+        }}
+      >
+        {QUICK_ICONS.review}
+        {changeCount > 0 && <span className="ib-count">{changeCount}</span>}
+      </button>
+      <button
+        className="ib"
+        title={quick.onPreview ? 'Xem trước trực tiếp' : 'Xem trước trực tiếp: chưa có ở bản này'}
+        aria-label="Xem trước"
+        disabled={!quick.onPreview}
+        onClick={() => quick.onPreview?.()}
+      >
+        {QUICK_ICONS.preview}
+        {quick.previewLive && <i className="ib-live" />}
+      </button>
+      <button
+        className="ib"
+        title={
+          quick.waitCount > 0
+            ? `Chạy song song: ${quick.waitCount} Agent đang chờ bạn`
+            : `Chạy song song: ${quick.agentCount} Agent`
+        }
+        aria-label="Chạy song song"
+        onClick={quick.onParallel}
+      >
+        {QUICK_ICONS.parallel}
+        {quick.waitCount > 0 ? (
+          <span className="ib-count is-wait">{quick.waitCount}</span>
+        ) : (
+          quick.agentCount > 0 && <span className="ib-count">{quick.agentCount}</span>
+        )}
+      </button>
+    </>
+  );
+
   if (collapsed) {
     return (
       <aside className="rp is-collapsed" aria-label="Panel phải (thu gọn)">
@@ -196,7 +279,9 @@ export function RightPanel(props: Props) {
             {ICONS.expand}
           </button>
           <span className="sep2" />
-          {(['agent', 'changes', 'files'] as const).map((v) => viewButton(v, () => open(v), false))}
+          {(['agent', 'files'] as const).map((v) => viewButton(v, () => open(v), false))}
+          <span className="sep2" />
+          {quickButtons}
           <span className="sep2" />
           {props.agents.length === 0 ? (
             <>
@@ -233,8 +318,10 @@ export function RightPanel(props: Props) {
     >
       {!expanded && <div className="rp-resize" title="Kéo để đổi độ rộng" onPointerDown={startResize} />}
       <div className="rph">
-        {(['agent', 'changes', 'files'] as const).map((v) => viewButton(v, () => props.onViewChange(v), view === v))}
+        {(['agent', 'files'] as const).map((v) => viewButton(v, () => props.onViewChange(v), view === v))}
         <span className="ttl">{VIEW_TITLES[view]}</span>
+        {quickButtons}
+        <span className="sep" />
         {view !== 'agent' && (
           <>
             <button
@@ -285,6 +372,7 @@ export function RightPanel(props: Props) {
         </button>
       </div>
 
+      {view === 'agent' && props.agentTop}
       {view === 'agent' && <AgentView agent={props.agent} onSend={props.onSend} history={props.history} onClearHistory={props.onClearHistory} />}
 
       {view !== 'agent' && (

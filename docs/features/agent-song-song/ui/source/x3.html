@@ -1,0 +1,51 @@
+<!-- ===== Review diff ===== -->
+<div class="tko" id="rvo" hidden>
+  <div class="tkm x3-m" role="dialog" aria-label="Review diff">
+    <div class="tkh">
+      <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5V20M18 15.5V9a3 3 0 0 0-3-3h-4M13 4l-2 2 2 2"/></svg>Review diff</h2>
+      <span class="rv-br"><code>feature/URL-001-url-management</code><i>←</i><code>develop</code></span>
+      <span class="rv-st" id="rvSt"></span>
+      <button class="tkbtn" id="rvSend"></button>
+      <button class="rv-pri" id="rvOk"></button>
+      <button class="ib" data-close="rvo" title="Đóng (Esc)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div class="rv-body">
+      <aside class="rv-files"><div class="x3-ch">File thay đổi <span id="rvSeen"></span></div><div id="rvFiles" class="x3-scroll"></div></aside>
+      <section class="rv-diff"><div class="rv-fh" id="rvFh"></div><div class="x3-scroll" id="rvDiff"></div></section>
+      <aside class="rv-side x3-scroll" id="rvSide"></aside>
+    </div>
+  </div>
+</div>
+<!-- ===== Xem trước trực tiếp ===== -->
+<div class="tko" id="pvo" hidden>
+  <div class="tkm x3-m" role="dialog" aria-label="Xem trước trực tiếp">
+    <div class="tkh">
+      <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg>Xem trước</h2>
+      <div class="pv-url"><i class="pv-live"></i><span>localhost:5173</span><b>/url-management</b></div>
+      <button class="ib" id="pvReload" title="Tải lại"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
+      <div class="tkseg" id="pvDev"><button data-d="390">Điện thoại</button><button data-d="820">Tablet</button><button data-d="1280" class="on">Desktop</button></div>
+      <button class="tkbtn" id="pvCmp">So trước / sau</button>
+      <button class="tkbtn" id="pvPick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 4l7 17 2.5-7.5L21 11z"/></svg>Chọn phần tử nhờ sửa</button>
+      <button class="ib" data-close="pvo" title="Đóng (Esc)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div class="pv-body">
+      <section class="pv-stage" id="pvStage"></section>
+      <aside class="pv-side x3-scroll" id="pvSide"></aside>
+    </div>
+  </div>
+</div>
+<!-- ===== Chạy song song ===== -->
+<div class="tko" id="pao" hidden>
+  <div class="tkm x3-m" role="dialog" aria-label="Chạy song song nhiều Agent">
+    <div class="tkh">
+      <h2><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg>Chạy song song</h2>
+      <span class="pa-sum" id="paSum"></span>
+      <button class="tkbtn" id="paHn">Quy trình</button><button class="rv-pri" id="paNew">+ Giao task mới</button>
+      <button class="ib" data-close="pao" title="Đóng (Esc)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div class="pa-warn" id="paWarn"></div>
+    <div class="pa-grid x3-scroll" id="paGrid"></div>
+    <div class="pa-q" id="paQ"></div>
+    <div class="pa-pop" id="paPop" hidden></div>
+  </div>
+</div>
