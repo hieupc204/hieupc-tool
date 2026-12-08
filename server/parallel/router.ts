@@ -1,7 +1,10 @@
 import { type Request, type Response, Router } from 'express';
-import { isModelId, type ModelChoice } from '../../shared/models.ts';
+import { isModelId, type ModelChoice, type ModelId } from '../../shared/models.ts';
 import { readRepos } from '../repos.ts';
 import {
+  approveAgent,
+  checkAgent,
+  feedbackAgent,
   giveTasks,
   listAgents,
   listTasksWithState,
@@ -11,6 +14,7 @@ import {
   removeAgent,
   resumeAgent,
   sendToAgent,
+  setAgentModel,
   stopAgent,
 } from './manager.ts';
 import { TASK_ID } from './tasks.ts';
@@ -70,7 +74,8 @@ export function createParallelRouter(): Router {
         const model = (item as { model?: unknown })?.model ?? 'auto';
         if (typeof taskId !== 'string' || !TASK_ID.test(taskId)) throw new ParallelError(400, 'Mã task không hợp lệ');
         if (model !== 'auto' && !isModelId(model)) throw new ParallelError(400, 'Model không hợp lệ');
-        return { taskId, model: model as ModelChoice };
+        const jiraKey = (item as { jiraKey?: unknown })?.jiraKey;
+        return { taskId, model: model as ModelChoice, jiraKey: typeof jiraKey === 'string' && /^[A-Z][A-Z0-9]+-\d+$/.test(jiraKey) ? jiraKey : null };
       });
       res.json({ agents: await giveTasks(repo, items) });
     }),
@@ -86,6 +91,26 @@ export function createParallelRouter(): Router {
   action('stop', stopAgent);
   action('resume', resumeAgent);
   action('merge', mergeAgent);
+  action('approve', approveAgent);
+  action('checks', checkAgent);
+
+  router.post(
+    '/agents/:id/feedback',
+    handle(async (req, res) => {
+      const text: unknown = req.body?.text;
+      if (typeof text !== 'string' || !text.trim() || text.length > 8000) throw new ParallelError(400, 'Chưa nhập nội dung nhờ sửa');
+      res.json({ agent: await feedbackAgent(String(req.params.id), text) });
+    }),
+  );
+
+  router.post(
+    '/agents/:id/model',
+    handle(async (req, res) => {
+      const model: unknown = req.body?.model;
+      if (!isModelId(model)) throw new ParallelError(400, 'Model không hợp lệ');
+      res.json({ agent: await setAgentModel(String(req.params.id), model as ModelId) });
+    }),
+  );
 
   router.post(
     '/agents/:id/input',

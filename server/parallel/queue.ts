@@ -1,5 +1,7 @@
 import type { AgentState } from '../agentState.ts';
+import type { StageId } from '../../shared/harness.ts';
 import type { ModelId } from '../../shared/models.ts';
+import type { Flow } from './flow.ts';
 
 // Kiểu dữ liệu và luật của Agent chạy song song. Thuần dữ liệu, không I/O, để test được.
 
@@ -31,6 +33,28 @@ export interface AgentRecord {
   endedAt: number | null;
   /** Lý do lỗi / dừng, hiện cho người dùng */
   note: string | null;
+  /** Quy trình chụp lúc giao task; null = bản ghi cũ, chạy không theo bước */
+  flow?: Flow | null;
+  /** Bước quy trình hiện tại; 'done' = đã qua hết bước */
+  stage?: StageId | 'done' | null;
+  /** Đang chờ bạn ở cổng nào */
+  waitFor?: 'plan' | 'review' | 'merge' | 'conflict' | null;
+  /** Quy trình dừng vì lỗi (test đỏ quá số lần, vượt giới hạn) */
+  halt?: string | null;
+  /** Lần tự sửa test (khi Web Tool tự chạy test) và lần nhờ Agent xử lý xung đột */
+  fixes?: number;
+  conflictTries?: number;
+  /** Kết quả cổng test gần nhất (hook Stop báo về hoặc Web Tool tự chạy) */
+  gate?: { result: 'pass' | 'fail' | 'final'; attempt: number; output: string; at: number } | null;
+  /** Lúc vào bước hiện tại: kết quả test cũ hơn mốc này không tính */
+  stageSince?: number;
+  /** Thời gian Agent thật sự chạy (không tính lúc chờ bạn) và token đã dùng */
+  activeMs?: number;
+  tokenParts?: Record<string, number>;
+  /** Lần chạy kiểm tra gần nhất cho Review diff */
+  checks?: { at: number; ok: boolean; results: { name: string; command: string; ok: boolean; output: string }[] } | null;
+  /** Issue Jira của task (đồng bộ ngược trạng thái) */
+  jiraKey?: string | null;
 }
 
 /** Trạng thái hiển thị: queue hàng chờ · run đang chạy · wait chờ bạn · done xong lượt · stop đã dừng · err lỗi · merged đã gộp */
@@ -53,6 +77,7 @@ export interface AgentView extends AgentRecord {
   waitingFor: string[];
   /** Claude Code đang hỏi trên màn hình trước khi có hook (vd. lần đầu mở repo: có tin thư mục không) */
   screenPrompt: 'trust' | null;
+  tokens: number;
 }
 
 /** Màn hỏi "tin thư mục này không" của Claude Code (lần đầu chạy trong repo) */
@@ -67,7 +92,12 @@ export function viewStatus(rec: AgentRecord, live: AgentState | null): AgentStat
   if (rec.phase === 'stopped') return 'stop';
   if (rec.phase === 'error') return 'err';
   if (rec.phase === 'merged') return 'merged';
+  if (rec.halt) return 'err';
+  if (rec.waitFor) return 'wait';
+  if (rec.stage === 'done') return 'done';
   if (!live) return 'run';
+  // Theo quy trình: xong lượt mà chưa qua hết bước (máy đang kiểm tra, vừa nhờ Agent sửa) vẫn tính là chạy
+  if (rec.flow && rec.stage && live.status === 'done') return 'run';
   if (live.status === 'waiting' || live.status === 'interrupted') return 'wait';
   if (live.status === 'done') return 'done';
   return 'run';

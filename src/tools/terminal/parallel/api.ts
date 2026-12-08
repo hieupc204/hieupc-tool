@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentStatus, AgentView } from '../../../../server/parallel/queue.ts';
-import type { ModelChoice } from '../../../../shared/models.ts';
+import type { ModelChoice, ModelId } from '../../../../shared/models.ts';
 import { request } from '../repos.ts';
 
 // Gọi API Agent chạy song song (/api/parallel) và hook đọc định kỳ danh sách Agent của repo.
@@ -15,6 +15,7 @@ export interface TaskItem {
   dependsOn: string[];
   files: string[];
   size: 'S' | 'M' | 'L' | null;
+  jiraKey: string | null;
   /** Agent đang giữ task này (chưa gộp) */
   agentId: string | null;
   phase: AgentView['phase'] | null;
@@ -27,13 +28,17 @@ const post = <T>(url: string, body?: unknown) =>
 export const parallelApi = {
   agents: (repo: string) => request<{ agents: AgentView[]; maxAgents: number }>(`/api/parallel/agents?repo=${enc(repo)}`),
   tasks: (repo: string) => request<{ tasks: TaskItem[] }>(`/api/parallel/tasks?repo=${enc(repo)}`),
-  give: (repo: string, items: { taskId: string; model: ModelChoice }[]) =>
+  give: (repo: string, items: { taskId: string; model: ModelChoice; jiraKey?: string | null }[]) =>
     post<{ agents: AgentView[] }>('/api/parallel/give', { repo, items }),
   stop: (id: string) => post(`/api/parallel/agents/${enc(id)}/stop`),
   resume: (id: string) => post(`/api/parallel/agents/${enc(id)}/resume`),
   merge: (id: string) => post(`/api/parallel/agents/${enc(id)}/merge`),
   input: (id: string, data: string) => post(`/api/parallel/agents/${enc(id)}/input`, { data }),
   remove: (id: string) => request(`/api/parallel/agents/${enc(id)}`, { method: 'DELETE' }),
+  approve: (id: string) => post(`/api/parallel/agents/${enc(id)}/approve`),
+  feedback: (id: string, text: string) => post(`/api/parallel/agents/${enc(id)}/feedback`, { text }),
+  model: (id: string, model: ModelId) => post(`/api/parallel/agents/${enc(id)}/model`, { model }),
+  checks: (id: string) => post<{ agent: NonNullable<AgentView['checks']> }>(`/api/parallel/agents/${enc(id)}/checks`),
 };
 
 export const STATUS_TEXT: Record<AgentStatus, string> = {

@@ -125,3 +125,21 @@
   .pa-grid { grid-template-columns: 1fr; }
   .pa-note { display: none; }
 }
+
+/* ---- Quy trình trên thẻ Agent (AGT-07) ---- */
+.pa-track { display: flex; flex-wrap: wrap; gap: 3px; margin: 6px 0 2px; }
+.pa-track-step {
+  font-size: 10.5px; padding: 1px 6px; border-radius: 9px;
+  border: 1px solid var(--line); color: var(--dim); white-space: nowrap;
+}
+.pa-track-step i { font-style: normal; opacity: .7; margin-left: 2px; }
+.pa-track-step.is-past { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
+.pa-track-step.is-now { color: var(--acc); border-color: var(--acc); font-weight: 600; }
+.pa-track-step.is-hold { color: var(--wait); border-color: var(--wait); font-weight: 600; }
+.pa-feedback { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.pa-feedback input {
+  flex: 1; min-width: 120px; font: inherit; font-size: 12px; padding: 4px 8px; border-radius: 6px;
+  border: 1px solid var(--line2); background: transparent; color: inherit;
+}
+.pa-model.is-select { cursor: pointer; font: inherit; font-size: 11px; background: transparent; color: inherit; }
+.pa-model-wrap { display: inline-flex; flex-direction: column; gap: 2px; }

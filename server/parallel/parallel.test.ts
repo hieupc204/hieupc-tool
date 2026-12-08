@@ -138,7 +138,10 @@ describe('AGT-01 quản lý Agent với repo git thật', () => {
     assert.ok(existsSync(a.worktree) && existsSync(b.worktree));
     assert.equal(sh(a.worktree, 'branch', '--show-current').trim(), 'feat/A-1-viec-mot');
     const cmd = spawned.find((s) => s.cwd === a.worktree)?.command ?? '';
-    assert.match(cmd, /^claude --model haiku 'Làm task trong docs\/tasks\/A-1\.md/);
+    assert.match(cmd, /^claude --model haiku /);
+    // AGT-07: lời dặn quy trình đi kèm, lời giao task đứng cuối
+    assert.match(cmd, /--append-system-prompt '[^']*Không push/);
+    assert.match(cmd, /'Làm task trong docs\/tasks\/A-1\.md[^']*'$/);
   });
 
   test('dừng Agent thì pty đóng, worktree còn nguyên; giao trùng bị từ chối', async () => {

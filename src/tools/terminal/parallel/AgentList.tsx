@@ -9,6 +9,7 @@ import {
   Gubi,
   gubiAction,
   ModelTag,
+  StageTrack,
   shortPath,
   StatusPill,
 } from './common.tsx';
@@ -90,7 +91,7 @@ export function AgentInfo({ agent, agents, cb }: { agent: AgentView; agents: Age
           <h3 title={agent.title}>
             {agent.taskId} · {agent.title}
           </h3>
-          <ModelTag agent={agent} />
+          <ModelTag agent={agent} onChanged={cb.onChanged} />
           <code className="pa-mono" title={agent.branch}>
             {agent.branch}
           </code>
@@ -99,6 +100,7 @@ export function AgentInfo({ agent, agents, cb }: { agent: AgentView; agents: Age
           </code>
         </div>
       </div>
+      <StageTrack agent={agent} />
       {agent.stageNote && <p className={`pa-stage is-${agent.status}`}>{agent.stageNote}</p>}
       {agent.filesTouched.length > 0 && (
         <div className="pa-files" aria-label="File đang sửa">

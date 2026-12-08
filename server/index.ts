@@ -6,6 +6,7 @@ import express from 'express';
 import { createAgentApiRouter, createAgentHookRouter } from './agent.ts';
 import { createFsRouter } from './fs.ts';
 import { PUSH_TIMEOUT } from './git.ts';
+import { createHarnessRouter } from './harness/router.ts';
 import { createParallelRouter } from './parallel/router.ts';
 import { createReposRouter } from './repos.ts';
 import { createReviewRouter } from './review.ts';
@@ -43,6 +44,7 @@ void loadPrices();
 startTokenUsageScanner();
 app.use('/api/sessions', createSessionLogRouter());
 app.use('/api/parallel', createParallelRouter());
+app.use('/api/harness', createHarnessRouter());
 app.use('/api', createStdRouter());
 warmSessionLog();
 

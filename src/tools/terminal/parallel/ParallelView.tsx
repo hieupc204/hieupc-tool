@@ -9,6 +9,7 @@ import {
   Gubi,
   gubiAction,
   ModelTag,
+  StageTrack,
   shortPath,
   StatusPill,
 } from './common.tsx';
@@ -205,7 +206,7 @@ function AgentCard({ agent, agents, cb, focused }: { agent: AgentView; agents: A
             {agent.branch} · {shortPath(agent.worktree)}
           </small>
         </div>
-        <ModelTag agent={agent} />
+        <ModelTag agent={agent} onChanged={cb.onChanged} />
         <StatusPill status={agent.status} agent={agent} />
       </header>
       <div className="pa-progress">
@@ -217,8 +218,9 @@ function AgentCard({ agent, agents, cb, focused }: { agent: AgentView; agents: A
         </i>
         <span className="pa-dim">{fmtElapsed(agent.elapsedMs)}</span>
       </div>
+      <StageTrack agent={agent} />
       <pre className="pa-tail">{agent.tail.slice(-6).join('\n') || ' '}</pre>
-      {agent.status === 'wait' && (
+      {agent.status === 'wait' && !agent.waitFor && (
         <div className="pa-ask">
           <p>
             <b>Hỏi:</b> {agent.screenPrompt ? agent.stageNote : (agent.live?.waitingFor ?? 'Agent đang chờ bạn trả lời')}

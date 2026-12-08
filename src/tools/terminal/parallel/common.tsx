@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { modelInfo } from '../../../../shared/models.ts';
+import { STAGES } from '../../../../shared/harness.ts';
+import { MODELS, type ModelId, modelInfo } from '../../../../shared/models.ts';
 import { GUBI, type GubiAction } from '../gubi.js';
 import { kindOfTool } from '../icons.ts';
 import { type AgentStatus, type AgentView, parallelApi, STATUS_TEXT } from './api.ts';
@@ -36,11 +37,82 @@ export function StatusPill({ status, agent }: { status: AgentStatus; agent?: Age
   return <span className={`pa-pill is-${status}`}>{text}</span>;
 }
 
-export function ModelTag({ agent }: { agent: AgentView }) {
+/** Model của Agent; bấm để đổi (Agent đang chạy nhận lệnh /model, áp dụng từ lượt sau) */
+export function ModelTag({ agent, onChanged }: { agent: AgentView; onChanged?: () => void }) {
+  const [error, setError] = useState<string | null>(null);
+  if (!onChanged || agent.phase === 'merged') {
+    return <span className="pa-model">{modelInfo(agent.model).label}</span>;
+  }
   return (
-    <span className="pa-model" title="Model của Agent (đổi model có ở bản sau)">
-      {modelInfo(agent.model).label}
+    <span className="pa-model-wrap">
+      <select
+        className="pa-model is-select"
+        value={agent.model}
+        title={agent.phase === 'live' ? 'Đổi model: áp dụng từ lượt tiếp theo của Agent' : 'Đổi model cho lần chạy sau'}
+        onChange={(e) => {
+          setError(null);
+          parallelApi
+            .model(agent.id, e.target.value as ModelId)
+            .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+            .finally(onChanged);
+        }}
+      >
+        {MODELS.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.label}
+          </option>
+        ))}
+      </select>
+      {error && <span className="pa-error">{error}</span>}
     </span>
+  );
+}
+
+/** Dải các bước quy trình của Agent, bước hiện tại sáng lên */
+export function StageTrack({ agent }: { agent: AgentView }) {
+  const steps = agent.flow?.steps;
+  if (!steps || agent.phase === 'queued') return null;
+  const current = agent.phase === 'merged' ? 'done' : agent.stage;
+  const index = current === 'done' ? steps.length : steps.findIndex((s) => s.id === current);
+  return (
+    <div className="pa-track">
+      {steps.map((s, i) => {
+        const meta = STAGES.find((m) => m.id === s.id)!;
+        const state = i < index ? 'is-past' : i === index ? (agent.waitFor || agent.halt ? 'is-hold' : 'is-now') : '';
+        return (
+          <span key={s.id} className={`pa-track-step ${state}`} title={s.gate === 'you' ? 'Bạn duyệt' : s.gate === 'hook' ? 'Máy kiểm tra' : 'Tự đi tiếp'}>
+            {meta.title}
+            {s.gate === 'you' && <i>·duyệt</i>}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Ô nhờ Agent sửa tiếp (góp ý kế hoạch / thay đổi / lỗi test) */
+function FeedbackBox({ agent, onDone }: { agent: AgentView; onDone: () => void }) {
+  const [text, setText] = useState('');
+  const { busy, error, run } = useAgentAction(onDone);
+  return (
+    <form
+      className="pa-feedback"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (text.trim()) void run('fb', () => parallelApi.feedback(agent.id, text)).then(() => setText(''));
+      }}
+    >
+      <input
+        value={text}
+        placeholder={agent.waitFor === 'plan' ? 'Góp ý kế hoạch cho Agent…' : 'Nhờ Agent sửa tiếp…'}
+        onChange={(e) => setText(e.target.value)}
+        disabled={busy !== null}
+      />
+      <button className="pa-btn" disabled={busy !== null || !text.trim()}>
+        {busy ? '…' : 'Gửi'}
+      </button>
+      {error && <p className="pa-error">{error}</p>}
+    </form>
   );
 }
 
@@ -102,18 +174,37 @@ export function AgentActions({ agent, cb, compact }: { agent: AgentView; cb: Age
   );
   const mergeTitle = `Rebase lên ${agent.baseBranch}, gộp fast-forward rồi gỡ worktree (nhánh giữ lại)`;
   const list = [];
-  switch (agent.status) {
+  const reviewBtn = (
+    <button key="review" className="pa-btn" onClick={() => cb.onReviewDiff(agent)}>
+      Review diff
+    </button>
+  );
+  // Cổng quy trình đang chờ bạn (AGT-07)
+  const gate = agent.phase === 'live' ? (agent.halt ? 'halt' : agent.waitFor) : null;
+  switch (gate ? 'gate' : agent.status) {
+    case 'gate':
+      if (gate === 'plan') {
+        if (!compact) list.push(open('Xem kế hoạch'));
+        list.push(btn('approve', 'Duyệt kế hoạch', () => parallelApi.approve(agent.id), true, 'Cho Agent bắt đầu viết code'));
+      } else if (gate === 'review') {
+        list.push(reviewBtn);
+        list.push(btn('approve', 'Duyệt', () => parallelApi.approve(agent.id), true, 'Duyệt thay đổi, đi tiếp sang bước gộp'));
+      } else if (gate === 'merge' || gate === 'conflict') {
+        list.push(reviewBtn);
+        list.push(btn('approve', gate === 'merge' ? `Gộp vào ${agent.baseBranch}` : 'Gộp lại', () => parallelApi.approve(agent.id), true, mergeTitle));
+      } else {
+        if (!compact) list.push(open());
+        list.push(reviewBtn);
+      }
+      list.push(btn('stop', 'Dừng', () => parallelApi.stop(agent.id), false, 'Tắt claude, worktree và nhánh giữ nguyên'));
+      break;
     case 'run':
     case 'wait':
       if (!compact) list.push(open());
       list.push(btn('stop', 'Dừng', () => parallelApi.stop(agent.id), false, 'Tắt claude, worktree và nhánh giữ nguyên'));
       break;
     case 'done':
-      list.push(
-        <button key="review" className="pa-btn" onClick={() => cb.onReviewDiff(agent)}>
-          Review diff
-        </button>,
-      );
+      list.push(reviewBtn);
       list.push(btn('merge', `Gộp vào ${agent.baseBranch}`, () => parallelApi.merge(agent.id), true, mergeTitle));
       break;
     case 'stop':
@@ -134,6 +225,7 @@ export function AgentActions({ agent, cb, compact }: { agent: AgentView; cb: Age
     <>
       <div className="pa-actions">{list}</div>
       {error && <p className="pa-error">{error}</p>}
+      {gate && !compact && <FeedbackBox agent={agent} onDone={cb.onChanged} />}
     </>
   );
 }

@@ -12,6 +12,8 @@ export interface TaskInfo {
   /** File dự kiến sửa (nếu task có ghi) */
   files: string[];
   size: 'S' | 'M' | 'L' | null;
+  /** Issue Jira gắn với task (dòng "**Jira:** CMS-122") */
+  jiraKey: string | null;
 }
 
 export const TASKS_DIR = path.join('docs', 'tasks');
@@ -40,6 +42,7 @@ export function parseTask(markdown: string, fallbackId: string): TaskInfo {
   const dependsOn = new Set<string>();
   const files = new Set<string>();
   let size: TaskInfo['size'] = null;
+  let jiraKey: string | null = null;
   let section = '';
   for (const raw of lines) {
     const line = raw.trim();
@@ -59,9 +62,11 @@ export function parseTask(markdown: string, fallbackId: string): TaskInfo {
     }
     const sizeMatch = /^(?:\*\*)?(?:cỡ|size)(?:\*\*)?\s*:?\s*(?:\*\*)?\s*([SML])\b/i.exec(line);
     if (sizeMatch) size = sizeMatch[1].toUpperCase() as TaskInfo['size'];
+    const jiraMatch = /^(?:\*\*)?jira(?:\*\*)?\s*:?\s*(?:\*\*)?\s*\[?([A-Z][A-Z0-9]+-\d+)/i.exec(line);
+    if (jiraMatch) jiraKey = jiraMatch[1].toUpperCase();
   }
   dependsOn.delete(id);
-  return { id, title, file: path.join(TASKS_DIR, `${fallbackId}.md`), dependsOn: [...dependsOn], files: [...files], size };
+  return { id, title, file: path.join(TASKS_DIR, `${fallbackId}.md`), dependsOn: [...dependsOn], files: [...files], size, jiraKey };
 }
 
 /** Mọi task trong docs/tasks của repo (bỏ file mẫu bắt đầu bằng _), sắp theo mã */

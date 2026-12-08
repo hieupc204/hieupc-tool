@@ -84,6 +84,8 @@ export function applyAgentEvent(token: string, event: HookEvent): boolean {
   let session: Session | undefined;
   for (const s of sessions.values()) if (s.agentToken === token) session = s;
   if (!session) return false;
+  const transcript = (event as { transcript_path?: unknown }).transcript_path;
+  if (typeof transcript === 'string' && transcript) session.transcriptPath = transcript;
   updateAgent(session, event);
   trackFiles(session, event);
   return true;
@@ -124,7 +126,26 @@ function updateAgent(session: Session, event: HookEvent): void {
   }
   sendAgent(session);
   watchBackground(session);
+  for (const listener of agentListeners) listener(session.id, session.agent, event);
 }
+
+// ---- Cho bộ quản lý Agent song song nghe trạng thái claude trong từng phiên ----
+
+type AgentListener = (sessionId: string, state: AgentState | null, event: HookEvent) => void;
+const agentListeners = new Set<AgentListener>();
+export function onAgentChange(listener: AgentListener): void {
+  agentListeners.add(listener);
+}
+
+/** Id phiên terminal có token này (hook báo về), null = không có */
+export function sessionIdForToken(token: string): string | null {
+  if (!token) return null;
+  for (const s of sessions.values()) if (s.agentToken === token) return s.id;
+  return null;
+}
+
+/** File transcript của phiên claude gần nhất trong phiên terminal */
+export const sessionTranscript = (id: string): string | null => sessions.get(id)?.transcriptPath ?? null;
 
 // ---- Số file đổi trong git của lượt hiện tại ----
 
@@ -350,6 +371,8 @@ interface Session {
   interruptKeyAt: number;
   /** Lịch sử tiến trình của tab, gồm cả các phiên claude đã thoát */
   history: TurnRecord[];
+  /** transcript_path hook gửi kèm: đếm token, đọc câu trả lời cuối của claude */
+  transcriptPath?: string;
 }
 
 const sendTo = (ws: WebSocket | null, msg: object) => {

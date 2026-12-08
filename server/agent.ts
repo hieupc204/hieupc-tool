@@ -5,7 +5,16 @@ import { fileURLToPath } from 'node:url';
 import express, { Router } from 'express';
 import { type HookEvent, isTaskNotification, needsPlanNudge, needsStopNudge, planCommand } from './agentState.ts';
 import { isLoopbackHost } from './security.ts';
-import { agentStateFor, applyAgentEvent, broadcast, clearAgentHistory, hasAgentToken, setPreferredShell } from './terminal.ts';
+import { onGateReport, planGuard } from './parallel/manager.ts';
+import {
+  agentStateFor,
+  applyAgentEvent,
+  broadcast,
+  clearAgentHistory,
+  hasAgentToken,
+  sessionIdForToken,
+  setPreferredShell,
+} from './terminal.ts';
 
 // Theo dõi agent: Claude Code chạy trong terminal của web-tool gửi sự kiện (hook) về đây,
 // server dựng lại trạng thái (đang ở bước nào, bao nhiêu subagent…) và đẩy lên trang.
@@ -324,6 +333,15 @@ export function createAgentHookRouter(): Router {
       res.json({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: PLAN_NUDGE } });
       return;
     }
+    // Agent song song đang chờ duyệt kế hoạch: chưa cho sửa file (quy trình, AGT-07)
+    if (event.hook_event_name === 'PreToolUse') {
+      const sessionId = sessionIdForToken(token);
+      const reason = sessionId ? planGuard(sessionId, (event as { tool_name?: string }).tool_name) : null;
+      if (reason) {
+        res.json({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } });
+        return;
+      }
+    }
     // Lệnh khai kế hoạch wt-plan / wt-step: cho chạy luôn, không hỏi quyền người dùng
     if (event.hook_event_name === 'PreToolUse' && planCommand(event)) {
       res.json({
@@ -340,6 +358,18 @@ export function createAgentHookRouter(): Router {
       res.json({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: PLAN_REMINDER } });
       return;
     }
+    res.status(200).end();
+  });
+  // Script cổng test của quy trình (.webtool/harness/stop-gate.sh) báo kết quả; thân là output test
+  router.post('/gate', express.text({ limit: '2mb', type: '*/*' }), (req, res) => {
+    const sessionId = isLoopbackHost(req) ? sessionIdForToken(req.get('x-web-tool-token') ?? '') : null;
+    if (!sessionId) {
+      res.status(403).end();
+      return;
+    }
+    const result = String(req.get('x-gate-result') ?? '');
+    const attempt = Number(req.get('x-gate-attempt')) || 0;
+    void onGateReport(sessionId, result, attempt, typeof req.body === 'string' ? req.body : '').catch(() => false);
     res.status(200).end();
   });
   // Status line: nhận mức sử dụng gói, trả lại dòng chữ để Claude Code hiện
