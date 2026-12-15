@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { createAgentApiRouter, createAgentHookRouter } from './agent.ts';
+import { createClaudeDataRouter } from './claudeData/router.ts';
 import { createFsRouter } from './fs.ts';
 import { PUSH_TIMEOUT } from './git.ts';
 import { createHarnessRouter } from './harness/router.ts';
@@ -55,6 +56,7 @@ app.use('/api/sessions', createSessionLogRouter());
 app.use('/api/parallel', createParallelRouter());
 app.use('/api/harness', createHarnessRouter());
 app.use('/api/preview', createPreviewRouter());
+app.use('/api/claude-data', createClaudeDataRouter());
 app.use('/api', createStdRouter());
 warmSessionLog();
 

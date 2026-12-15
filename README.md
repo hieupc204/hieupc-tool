@@ -161,6 +161,18 @@ Biến môi trường (đều không bắt buộc):
 - Agent không lập danh sách bước thì panel hiện **Hoạt động**: mỗi lần agent gọi tool là một bước (icon theo lệnh thật, vd. `dotnet build` là búa, `git push` là tên lửa). Giữ 10 việc gần nhất, mỗi prompt mới bắt đầu lại.
 - Hook lỡ cài ở hai nơi thì sự kiện trùng được bỏ qua. Chưa thấy được giai đoạn bên trong một workflow nhiều agent, chỉ thấy số subagent đang chạy.
 
+**Đồng bộ Claude** (nút ở đáy sidebar, cho repo của tab đang chọn)
+- Tự nhận các thư mục dữ liệu Claude CLI của repo trong `~/.claude/projects` (kể cả lần chạy `claude` trong thư mục con của repo), không phải chọn tay; màn liệt kê từng thư mục và số phiên.
+- Mang toàn bộ dữ liệu Claude Code CLI của repo sang máy khác: phiên (`claude --resume`), subagent, tool-results, memory, lịch sử file, task, kế hoạch, quyền + MCP của repo trong `~/.claude.json`, lịch sử prompt, `CLAUDE.local.md`, quyền trong `.claude/settings.local.json`. Worktree của Agent song song không tính.
+- **Cách chính, không cần đăng nhập gì:** bấm **Tải gói xuống** → trình duyệt tải về file `<repo>__<máy>__<thời điểm>.tar.gz` → kéo file vào thư mục Google Drive (hoặc USB, AirDrop…). Ở máy kia: tải file về, mở repo, bấm **Nhập từ file** (hoặc kéo file vào) → Xem trước → Nhập. Chỉ nhận gói của đúng repo (so link origin).
+- Tự động (tuỳ chọn) — chọn **nơi đồng bộ** dùng chung giữa các máy:
+  - **Link thư mục Google Drive**: dán link `https://drive.google.com/drive/folders/<id>`. Cần [rclone](https://rclone.org): `brew install rclone`, rồi `rclone config` → tạo remote mới kiểu `drive`, đăng nhập Google. Có nhiều remote thì chọn trong màn.
+  - (API vẫn nhận một thư mục trên máy do app đồng bộ quản lý qua `PUT /api/claude-data/settings { syncDir }`, màn không còn nút chọn.)
+- **Xuất gói** ghi `<repo>__<máy>__<thời điểm>.tar.gz` + `.manifest.json` vào đó; mỗi máy giữ 3 gói mới nhất.
+- Ở máy kia: gói của cùng repo (nhận theo link origin) hiện trong danh sách → **Xem trước khi nhập** → **Nhập vào máy này**. Đường dẫn repo khác nhau giữa hai máy được đổi tự động.
+- Nhập không ghi đè: phiên trùng mã lấy bản dài hơn, hai máy rẽ nhánh thì bản kia lưu `.conflict-<máy>`; memory khác lưu `.imported.md`. Có nút **Hoàn tác lần nhập** (sao lưu trong `data/claude-data-backups/`).
+- Thoát `claude` trong repo trước khi nhập (đang chạy thì bị chặn). Gói chưa mã hoá và log phiên chứa nguyên văn hội thoại: chỉ dùng thư mục mây của riêng bạn.
+
 ## Cấu trúc
 
 Giao diện: React + Vite + TypeScript, hiển thị terminal bằng xterm.js. Server: Express + `ws` + `node-pty`, chạy trực tiếp TypeScript bằng `tsx`.

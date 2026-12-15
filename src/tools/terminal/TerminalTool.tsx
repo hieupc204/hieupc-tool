@@ -52,6 +52,7 @@ import { type AgentView, isOpen, useParallel } from './parallel/api.ts';
 import { AgentInfo, AgentList } from './parallel/AgentList.tsx';
 import { ParallelView } from './parallel/ParallelView.tsx';
 import { HarnessView } from './harness/HarnessView.tsx';
+import { ClaudeDataView } from './claudedata/ClaudeDataView.tsx';
 import { ReviewDiffView } from './reviewdiff/ReviewDiffView.tsx';
 import type { ReviewTarget } from './reviewdiff/api.ts';
 import { PreviewView } from './preview/PreviewView.tsx';
@@ -700,6 +701,7 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
   const parallel = useParallel(currentRepo, active);
   const [parallelOpen, setParallelOpen] = useState(false);
   const [harnessOpen, setHarnessOpen] = useState(false);
+  const [claudeDataOpen, setClaudeDataOpen] = useState(false);
   /** Màn Review diff đang mở cho Agent / tab nào */
   const [reviewTarget, setReviewTarget] = useState<ReviewTarget | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -918,6 +920,20 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
             </svg>
             <span>Báo cáo token</span>
             {tokensToday != null && <span className="tkb">{fmtTokens(tokensToday)} hôm nay</span>}
+          </button>
+          <button
+            className={`sbtn${claudeDataOpen ? ' on' : ''}`}
+            title={currentRepo ? 'Đồng bộ phiên, memory, cài đặt Claude Code của repo đang chọn giữa các máy' : 'Mở một tab ở repo để đồng bộ dữ liệu Claude CLI'}
+            disabled={!currentRepo}
+            onClick={() => setClaudeDataOpen(true)}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M4 12a8 8 0 0 1 14-5.3L20 9" />
+              <path d="M20 4v5h-5" />
+              <path d="M20 12a8 8 0 0 1-14 5.3L4 15" />
+              <path d="M4 20v-5h5" />
+            </svg>
+            <span>Đồng bộ Claude</span>
           </button>
           <button
             className={`sbtn${settingsOpen ? ' on' : ''}`}
@@ -1146,6 +1162,13 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
             void review.refresh();
           }}
           onChanged={() => void parallel.refresh()}
+        />
+      )}
+      {claudeDataOpen && currentRepo && (
+        <ClaudeDataView
+          repo={currentRepo}
+          repoName={repos.find((r) => r.path === currentRepo)?.name ?? currentRepo}
+          onClose={() => setClaudeDataOpen(false)}
         />
       )}
       {harnessOpen && currentRepo && (

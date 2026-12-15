@@ -642,6 +642,21 @@ export function sessionForeground(id: string): string | null {
   }
 }
 
+/**
+ * Phiên terminal đang chạy claude trong repo (gồm thư mục con và worktree `<repo>.worktrees/*`).
+ * Nhận ra claude qua tiến trình tiền cảnh; "node" thì tính khi phiên có trạng thái agent.
+ */
+export async function claudeSessionsIn(root: string): Promise<string[]> {
+  const out: string[] = [];
+  for (const s of sessions.values()) {
+    const fg = path.basename(sessionForeground(s.id) ?? '');
+    if (!/claude/i.test(fg) && !(s.agent && /node/i.test(fg))) continue;
+    const cwd = await getSessionCwd(s.id);
+    if (cwd && (cwd === root || cwd.startsWith(`${root}/`) || cwd.startsWith(`${root}.worktrees/`))) out.push(s.id);
+  }
+  return out;
+}
+
 /** Các dòng cuối có chữ trên màn hình của phiên, bỏ khung trang trí của Claude Code */
 export function sessionTail(id: string, count: number): string[] {
   const session = sessions.get(id);

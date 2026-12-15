@@ -43,6 +43,13 @@
 - `PUT /api/std/template` — ghim mẫu cho repo (null = tự nhận diện)
 - `GET /api/templates` · `GET /api/templates/:id` · `POST /api/templates/:id/duplicate` · `POST /api/templates/from-repo` · `POST /api/templates/:id/reveal`
 
+**Đồng bộ dữ liệu Claude CLI** (`server/claudeData/router.ts`, chỉ repo đã lưu)
+- `GET /api/claude-data/settings` · `PUT /api/claude-data/settings` `{ syncDir }` hoặc `{ driveUrl, remote? }` → `{ syncDir, drive, host, imports, rclone }`; thư mục đồng bộ không được nằm trong repo hay `~/.claude`; link Drive: `400` khi link sai / chưa cài rclone / chưa có remote kiểu drive, `502` khi rclone không vào được thư mục
+- `GET /api/claude-data/summary?repo` — dữ liệu Claude của repo trên máy này (số phiên, memory, dung lượng, số phiên claude đang chạy)
+- `GET /api/claude-data/packages?repo` — gói của cùng repo (khớp link origin) trong thư mục đồng bộ
+- Chuyển bằng file (không cần đăng nhập): `POST /api/claude-data/export-file` `{ repo }` → `202 { job }`, xong thì `GET /api/claude-data/download/:file` tải gói về; `POST /api/claude-data/upload?repo` (body là nội dung file gói, `application/octet-stream`, tối đa 4 GB) → `{ package }` hoặc `400` khi không phải gói / gói của repo khác; xem trước / nhập gói đó bằng `source: 'file'`
+- `POST /api/claude-data/export` `{ repo }` · `POST /api/claude-data/preview` `{ repo, file }` · `POST /api/claude-data/import` `{ repo, file }` · `POST /api/claude-data/undo` `{ repo }` → `202 { job }`; việc chạy nền, hỏi tiến độ bằng `GET /api/claude-data/jobs/:id` (hoặc `GET /api/claude-data/jobs?repo` lấy việc gần nhất). Nhập / hoàn tác trả `409` khi repo đang có claude chạy hoặc đang có việc dở
+
 **Ngoài `/api`**
 - `WS /ws/terminal?cwd&cols&rows&session` — phiên terminal. Client gửi `{type:'input',data}`, `{type:'resize',cols,rows}`, `{type:'kill'}`. Có `session` thì nối lại phiên cũ.
 - `POST /agent-hook/...` — hook của Claude Code gửi về, kiểm tra token của phiên thay cho `apiGuard`.

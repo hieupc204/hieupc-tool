@@ -1,0 +1,90 @@
+/* Màn Đồng bộ dữ liệu Claude CLI (CDS-03), tiền tố cd- */
+.cd-m { grid-template-rows: auto 1fr auto; width: min(1180px, 100%); height: min(820px, 100%); }
+.cd-sub { font-size: 12.5px; color: var(--dim); }
+.cd-sub code { font: 12px var(--mono); color: var(--mute); }
+.cd-main { display: grid; grid-template-columns: 400px 1fr; min-height: 0; }
+.cd-sec { overflow: auto; padding: 18px 22px 24px; min-height: 0; }
+.cd-right { border-left: 1px solid var(--line); }
+.cd-sec h3 { margin: 0 0 10px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--mute); font-weight: 600; }
+.cd-sec h3 small { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--dim); margin-left: 6px; }
+.cd-h3-gap { margin-top: 26px !important; }
+.cd-dim { font-size: 12.5px; color: var(--dim); margin: 0 0 8px; }
+.cd-warn { font-size: 12.5px; color: var(--wait); margin: 8px 0; line-height: 1.45; }
+.cd-err { font-size: 12.5px; color: #f3a7b1; font-weight: 500; margin: 8px 0; }
+.cd-okt { font-size: 12.5px; color: var(--ok); font-weight: 500; }
+.cd-path { font: 12px var(--mono); color: var(--mute); margin: 0 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cd-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.cd-row .cd-path { margin: 0; }
+.cd-grow { flex: 1; min-width: 0; }
+.cd-ml { margin-left: auto; }
+
+.cd-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 6px; }
+.cd-stat { background: var(--card); border: 1px solid var(--line2); border-radius: 9px; padding: 9px 11px; display: grid; gap: 2px; }
+.cd-stat b { font-size: 16px; color: var(--ink); font-weight: 600; }
+.cd-stat span { font-size: 11.5px; color: var(--dim); }
+
+.cd-btn { white-space: nowrap; border-radius: 8px; padding: 7px 14px; font-size: 13px; font-weight: 600; }
+.cd-pri { background: var(--acc); color: #fff; }
+.cd-btn:disabled { opacity: .45; pointer-events: none; }
+
+.cd-pkgs { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.cd-pkg { border: 1px solid var(--line2); background: var(--card); border-radius: 10px; padding: 12px 14px; display: grid; gap: 4px; }
+.cd-pkg.is-mine { opacity: .7; }
+.cd-pkg .cd-dim, .cd-pkg .cd-path { margin: 0; }
+.cd-pkg-t { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--ink); }
+.cd-pkg-b { justify-self: start; margin-top: 6px; }
+.tkb.cd-ok { color: var(--ok); }
+.tkb.cd-wait { color: var(--wait); }
+
+.cd-pv h3 small { font-size: 12px; }
+.cd-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 12px; }
+.cd-chip { display: inline-block; font-size: 11.5px; padding: 2px 8px; border-radius: 6px; background: #ffffff12; color: var(--mute); white-space: nowrap; }
+.cd-chip.is-new { background: #2fbf7126; color: var(--ok); }
+.cd-chip.is-update { background: #4d8dff26; color: #9cc0ff; }
+.cd-chip.is-conflict { background: #f3a7b126; color: #f3a7b1; }
+.cd-chip.is-imported { background: #f5b94a26; color: var(--wait); }
+.cd-list { margin: 0 0 12px; padding-left: 18px; font-size: 12.5px; color: var(--ink); display: grid; gap: 5px; }
+.cd-list code, .cd-pv p code { font: 11.5px var(--mono); color: var(--mute); background: #ffffff0d; padding: 1px 5px; border-radius: 4px; margin-left: 4px; }
+.cd-table { border: 1px solid var(--line); border-radius: 9px; overflow: auto; max-height: 360px; margin-bottom: 12px; }
+.cd-table table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.cd-table th { position: sticky; top: 0; background: var(--card); text-align: left; font-weight: 500; color: var(--dim); padding: 7px 10px; border-bottom: 1px solid var(--line); }
+.cd-table td { padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--ink); }
+.cd-file { font: 11.5px var(--mono); color: var(--mute) !important; max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cd-note { margin: 3px 0 0; font-size: 11.5px; }
+
+.cd-foot { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-top: 1px solid var(--line); }
+.cd-foot .cd-dim { margin: 0; }
+.cd-busy { font-size: 12.5px; color: var(--mute); display: flex; align-items: center; gap: 8px; }
+.cd-spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line2); border-top-color: var(--acc); animation: cd-spin .8s linear infinite; }
+@keyframes cd-spin { to { transform: rotate(360deg); } }
+
+/* Nơi đồng bộ: link Google Drive (rclone) hoặc thư mục trên máy (CDS-04) */
+.cd-now { font-size: 12.5px; color: var(--ink); margin: 0 0 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.cd-now a { font: 12px var(--mono); color: #9cc0ff; overflow: hidden; text-overflow: ellipsis; }
+.cd-now code { font: 12px var(--mono); color: var(--mute); word-break: break-all; }
+.cd-label { display: block; font-size: 12px; color: var(--mute); margin-bottom: 6px; }
+.cd-row-tight { margin-top: 0; margin-bottom: 8px; }
+.cd-input { flex: 1; min-width: 0; background: var(--card); border: 1px solid var(--line2); border-radius: 7px; color: var(--ink); font: 12px var(--mono); padding: 7px 9px; }
+.cd-input:focus { outline: none; border-color: var(--acc); }
+.cd-select { font-family: inherit; flex: 0 1 auto; }
+.cd-help { font-size: 12px; color: var(--mute); line-height: 1.55; background: #ffffff08; border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; margin-bottom: 8px; }
+.cd-help code { display: inline-block; font: 11.5px var(--mono); color: var(--ink); background: #ffffff12; padding: 1px 6px; border-radius: 4px; margin: 2px 4px 2px 0; }
+.cd-small { font-size: 11px; margin: 0 0 4px; }
+
+/* Thư mục Claude CLI tự nhận của repo */
+.cd-dirs { margin: 0 0 12px; }
+.cd-dirs ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.cd-dirs li { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; background: #ffffff08; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
+.cd-dirs li .cd-dim { margin: 0; font-size: 12px; }
+.cd-dirs code { grid-column: 1 / -1; font: 11px var(--mono); color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cd-dir-at { font-size: 12.5px; color: var(--ink); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Chuyển bằng file (CDS-05) */
+.cd-gap { margin-top: 10px !important; line-height: 1.5; }
+.cd-drop { border: 1.5px dashed var(--line2); border-radius: 10px; padding: 18px; display: grid; justify-items: start; gap: 10px; background: #ffffff05; }
+.cd-drop.is-over { border-color: var(--acc); background: var(--accbg); }
+.cd-drop p { margin: 0; font-size: 13px; color: var(--ink); }
+.cd-drop code { font: 12px var(--mono); color: var(--mute); }
+.cd-auto { margin-top: 26px; border-top: 1px solid var(--line); padding-top: 14px; }
+.cd-auto > summary { cursor: pointer; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--mute); font-weight: 600; margin-bottom: 10px; }
+.cd-auto[open] > summary { margin-bottom: 12px; }

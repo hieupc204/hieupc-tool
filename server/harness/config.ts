@@ -270,10 +270,13 @@ async function readSettings(file: string): Promise<Settings | null> {
   }
 }
 
-/** settings.local.json chưa bị git bỏ qua thì thêm vào .git/info/exclude (chỉ máy này, không đổi .gitignore của repo) */
-async function excludeLocal(repo: string): Promise<void> {
+/**
+ * File riêng của máy (mặc định settings.local.json) chưa bị git bỏ qua thì thêm vào .git/info/exclude
+ * (chỉ máy này, không đổi .gitignore của repo). Dùng chung với đồng bộ dữ liệu Claude CLI.
+ */
+export async function excludeLocal(repo: string, relFile: string = LOCAL_SETTINGS): Promise<void> {
   try {
-    await execFileAsync('git', ['check-ignore', '-q', LOCAL_SETTINGS], { cwd: repo, timeout: 5000 });
+    await execFileAsync('git', ['check-ignore', '-q', relFile], { cwd: repo, timeout: 5000 });
     return;
   } catch {
     // Chưa bị bỏ qua (hoặc không phải repo git)
@@ -282,7 +285,7 @@ async function excludeLocal(repo: string): Promise<void> {
     const rel = (await execFileAsync('git', ['rev-parse', '--git-path', 'info/exclude'], { cwd: repo, timeout: 5000 })).stdout.trim();
     const file = path.resolve(repo, rel);
     await mkdir(path.dirname(file), { recursive: true });
-    await appendFile(file, `\n# Claude Code: settings cá nhân\n/${LOCAL_SETTINGS.split(path.sep).join('/')}\n`);
+    await appendFile(file, `\n# Claude Code: file cá nhân\n/${relFile.split(path.sep).join('/')}\n`);
   } catch {
     // Không phải repo git: không có gì để bỏ qua
   }
