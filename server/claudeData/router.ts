@@ -6,12 +6,13 @@ import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { type Request, type Response, Router } from 'express';
-import type { DriveTarget, ImportPreview, JobKind, JobView, LastImport, LocalSummary, PackageEntry } from '../../shared/claudeData.ts';
+import type { DriveTarget, ImportPreview, JobKind, JobView, LastImport, LocalSummary, Manifest, PackageEntry } from '../../shared/claudeData.ts';
 import { readRepos } from '../repos.ts';
 import { claudeSessionsIn } from '../terminal.ts';
-import { collect, repoKeyOf } from './collect.ts';
+import { collect, collectGlobal, gitState, repoKeyOf } from './collect.ts';
 import { checkAccess, ensurePackage, parseDriveFolder, push, rcloneStatus, removeRemote, sidecarName, syncSidecars } from './drive.ts';
-import { applyImport, dropBackup, planImport, previewOf, readJournal, revert } from './importPkg.ts';
+import { applyImport, dropBackup, isMergeable, planImport, previewOf, readJournal, revert } from './importPkg.ts';
+import { forgetBase, readBase, recordBase } from './base.ts';
 import { cdConfig, claudeDir, hostName } from './paths.ts';
 import { adoptPackage, CdError, exportRepo, listPackages, openPackage } from './pkg.ts';
 
@@ -150,6 +151,9 @@ async function fileWhere(): Promise<Where> {
   return { dir: inboxDir(), drive: null, sizes: null, inbox: true };
 }
 
+/** Mốc đồng bộ lúc xuất: sha các file memory / CLAUDE.local.md trong gói (đúng nội dung trên máy này) */
+const mergeableShas = (manifest: Manifest) => Object.fromEntries(manifest.files.filter((f) => isMergeable(f.path)).map((f) => [f.path, f.sha256]));
+
 const packagesOf = async (w: Where, root: string) =>
   listPackages(w.dir, await repoKeyOf(root), cdIO.host(), root, w.sizes ? async (f) => w.sizes?.get(f) ?? -1 : undefined);
 
@@ -237,7 +241,7 @@ export function createClaudeDataRouter(): Router {
     '/summary',
     handle(async (req, res) => {
       const repo = await savedRepo(req.query.repo);
-      const inv = await collect(repo.path);
+      const [inv, g] = await Promise.all([collect(repo.path), collectGlobal()]);
       const summary: LocalSummary = {
         root: repo.path,
         repoKey: await repoKeyOf(repo.path),
@@ -247,6 +251,8 @@ export function createClaudeDataRouter(): Router {
         counts: inv.counts,
         bytes: inv.bytes,
         running: (await cdIO.running(repo.path)).length,
+        global: { files: g.entries.length, bytes: g.bytes, mcp: g.mcp ? Object.keys(g.mcp).length : 0 },
+        git: await gitState(repo.path),
       };
       res.json(summary);
     }),
@@ -277,8 +283,10 @@ export function createClaudeDataRouter(): Router {
           syncDir: w.dir,
           host: cdIO.host(),
           claudeVersion: await cdIO.claudeVersion(),
+          includeGlobal: req.body?.global === true,
           onStep: step,
         });
+        await recordBase(repo.path, mergeableShas(manifest));
         if (w.drive) {
           step(`Đang tải gói lên Google Drive (${(packageBytes / 1024 / 1024).toFixed(1)} MB)…`);
           // Gói trước, .manifest.json sau: máy khác thấy manifest là gói đã lên đủ
@@ -308,8 +316,10 @@ export function createClaudeDataRouter(): Router {
           syncDir: dir,
           host: cdIO.host(),
           claudeVersion: await cdIO.claudeVersion(),
+          includeGlobal: req.body?.global === true,
           onStep: step,
         });
+        await recordBase(repo.path, mergeableShas(manifest));
         return { file, counts: manifest.counts, bytes: manifest.bytes, packageBytes, download: true };
       });
       res.status(202).json({ job });
@@ -360,7 +370,7 @@ export function createClaudeDataRouter(): Router {
         const pkg = await openPackage(w.dir, entry.file, entry, step);
         try {
           step('Đang so với dữ liệu máy này…');
-          const plan = await planImport(pkg, repo.path, cdIO.host());
+          const plan = await planImport(pkg, repo.path, cdIO.host(), await readBase(repo.path));
           const warnings: string[] = [];
           if (pkg.manifest.claudeVersion && pkg.manifest.claudeVersion !== (await cdIO.claudeVersion())) {
             warnings.push(`Gói làm từ Claude Code ${pkg.manifest.claudeVersion}, máy này khác phiên bản. Định dạng phiên có thể khác chút ít.`);
@@ -397,11 +407,12 @@ export function createClaudeDataRouter(): Router {
         const pkg = await openPackage(w.dir, entry.file, entry, step);
         try {
           step('Đang so với dữ liệu máy này…');
-          const plan = await planImport(pkg, repo.path, cdIO.host());
+          const plan = await planImport(pkg, repo.path, cdIO.host(), await readBase(repo.path));
           // Kiểm lại ngay trước khi ghi: claude có thể vừa được mở trong lúc giải nén
           const late = await blockedBy(repo.path);
           if (late) throw new CdError(409, late);
           const { journal, result } = await applyImport(plan, { root: repo.path, file: entry.file, host: entry.host }, step);
+          await recordBase(repo.path, plan.baseAfter);
           const s = await load();
           const prev = s.imports[repo.path];
           s.imports[repo.path] = { id: journal.id, at: journal.at, file: entry.file, host: entry.host, written: result.written };
@@ -437,6 +448,7 @@ export function createClaudeDataRouter(): Router {
         const cur = await load();
         delete cur.imports[repo.path];
         await save(cur);
+        await forgetBase(repo.path);
         await dropBackup(journal.id);
         return result;
       });

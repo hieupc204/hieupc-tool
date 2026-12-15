@@ -16,6 +16,33 @@ import './claudedata.css';
 // Màn Đồng bộ dữ liệu Claude CLI của repo (CDS-03): xuất gói vào thư mục đồng bộ, xem trước rồi nhập gói từ máy khác, hoàn tác lần nhập gần nhất.
 
 const WARNED_KEY = 'web-tool.claudeData.warned';
+const GLOBAL_KEY = 'web-tool.claudeData.global';
+
+function readGlobal(): boolean {
+  try {
+    return localStorage.getItem(GLOBAL_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+function rememberGlobal(on: boolean): void {
+  try {
+    localStorage.setItem(GLOBAL_KEY, on ? '1' : '0');
+  } catch {
+    // Không ghi được thì bỏ qua
+  }
+}
+
+/** Nhắc code chưa mang theo: gói chỉ có dữ liệu Claude, code phải đi qua git */
+function gitWarnings(g: LocalSummary['git']): string[] {
+  if (!g) return [];
+  const out: string[] = [];
+  if (g.dirty) out.push(`Còn ${g.dirty} file chưa commit`);
+  if (g.branch && !g.upstream) out.push(`Nhánh ${g.branch} chưa push lên remote`);
+  else if (g.ahead) out.push(`Nhánh ${g.branch ?? ''} còn ${g.ahead} commit chưa push`);
+  return out;
+}
 const MAX_ROWS = 300;
 
 function readWarned(): boolean {
@@ -47,6 +74,7 @@ function countsText(c: PkgCounts): string {
   const parts = [`${c.sessions} phiên`, `${c.memory} memory`];
   if (c.subagents) parts.push(`${c.subagents} subagent`);
   if (c.history) parts.push(`${c.history} prompt`);
+  if (c.global) parts.push('kèm cài đặt chung');
   return parts.join(' · ');
 }
 
@@ -71,6 +99,7 @@ export function ClaudeDataView({ repo, repoName, onClose }: Props) {
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const [withGlobal, setWithGlobal] = useState(readGlobal);
   const [undoAsk, setUndoAsk] = useState(false);
   const [driveUrl, setDriveUrl] = useState('');
   const [remote, setRemote] = useState('');
@@ -192,7 +221,7 @@ export function ClaudeDataView({ repo, repoName, onClose }: Props) {
     }
     rememberWarned();
     setWarnAsk(null);
-    void start(() => (kind === 'file' ? claudeDataApi.exportFile(repo) : claudeDataApi.exportRepo(repo)));
+    void start(() => (kind === 'file' ? claudeDataApi.exportFile(repo, withGlobal) : claudeDataApi.exportRepo(repo, withGlobal)));
   };
 
   /** Nhập từ file: gửi file lên server rồi xem trước ngay */
@@ -290,6 +319,29 @@ export function ClaudeDataView({ repo, repoName, onClose }: Props) {
                   <Stat text={fmtBytes(summary.bytes)} label="dung lượng" />
                 </div>
                 {summary.running > 0 && <p className="cd-warn">● Đang có {summary.running} phiên claude chạy trong repo: xuất vẫn được, nhưng phiên đang chạy sẽ chưa đủ.</p>}
+                <label className="cd-check" title="~/.claude/CLAUDE.md, settings.json (bỏ hook, status line), skills, agents, commands, output-styles, MCP server cấp người dùng">
+                  <input
+                    type="checkbox"
+                    checked={withGlobal}
+                    onChange={(e) => {
+                      setWithGlobal(e.target.checked);
+                      rememberGlobal(e.target.checked);
+                    }}
+                  />
+                  <span>
+                    Kèm cài đặt chung của Claude
+                    <span className="cd-dim">
+                      {' '}
+                      ({summary.global.files} file, {fmtBytes(summary.global.bytes)}
+                      {summary.global.mcp ? `, ${summary.global.mcp} MCP` : ''}): CLAUDE.md chung, settings.json, skills, agents, commands
+                    </span>
+                  </span>
+                </label>
+                {gitWarnings(summary.git).length > 0 && (
+                  <div className="cd-warn">
+                    Code không nằm trong gói. {gitWarnings(summary.git).join('; ')}: commit + push để máy kia có code khớp với phiên.
+                  </div>
+                )}
                 {warnAsk && (
                   <p className="cd-warn">
                     Gói chứa nguyên văn hội thoại (có thể có token, mật khẩu đã dán), chưa mã hoá. Chỉ để trong Drive / thư mục của riêng bạn. Bấm lần nữa để
@@ -518,7 +570,8 @@ function Stat({ n, text, label }: { n?: number; text?: string; label: string }) 
 function PreviewPanel({ preview, busy, onCancel, onImport }: { preview: ImportPreview; busy: boolean; onCancel: () => void; onImport: () => void }) {
   const t = preview.totals;
   const s = preview.settings;
-  const nothing = preview.items.length === 0 && preview.history.add === 0 && !s.allowedTools.length && !s.mcpServers.length && !s.other.length;
+  const nothing =
+    preview.items.length === 0 && preview.history.add === 0 && !s.allowedTools.length && !s.mcpServers.length && !s.other.length && !preview.global.mcp.length;
   return (
     <div className="cd-pv">
       <h3>
@@ -557,6 +610,16 @@ function PreviewPanel({ preview, busy, onCancel, onImport }: { preview: ImportPr
         {preview.permissions.length > 0 && (
           <li>
             settings.local.json: thêm {preview.permissions.map((x) => <code key={x}>{x}</code>)}
+          </li>
+        )}
+        {preview.global.settings.length > 0 && (
+          <li>
+            ~/.claude/settings.json: thêm {preview.global.settings.map((x) => <code key={x}>{x}</code>)}
+          </li>
+        )}
+        {preview.global.mcp.length > 0 && (
+          <li>
+            MCP cấp người dùng: thêm {preview.global.mcp.map((x) => <code key={x}>{x}</code>)}
           </li>
         )}
       </ul>

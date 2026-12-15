@@ -99,6 +99,33 @@ export function mergeLocalSettings(local: Json | null, incoming: Json): { next: 
   return { next, added };
 }
 
+/** Khoá trong ~/.claude/settings.json không mang sang máy khác: lệnh / đường dẫn riêng của máy, hoặc đã gộp riêng */
+const GLOBAL_SKIP = new Set(['hooks', 'statusLine', 'apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport', 'otelHeadersHelper', 'permissions', 'env', '$schema']);
+
+/**
+ * Gộp ~/.claude/settings.json: quyền lấy hợp, biến env chỉ thêm biến máy này chưa có, khoá khác chỉ thêm khi máy này chưa đặt.
+ * Hook, status line, lệnh lấy key thì bỏ (chạy lệnh theo đường dẫn của máy kia).
+ */
+export function mergeGlobalSettings(local: Json | null, incoming: Json): { next: Json; added: string[] } {
+  const { next, added } = mergeLocalSettings(local, incoming);
+  const incEnv = incoming.env && typeof incoming.env === 'object' ? (incoming.env as Json) : {};
+  const env: Json = next.env && typeof next.env === 'object' ? { ...(next.env as Json) } : {};
+  let envAdded = false;
+  for (const [k, v] of Object.entries(incEnv)) {
+    if (env[k] !== undefined) continue;
+    env[k] = v;
+    envAdded = true;
+    added.push(`env ${k}`);
+  }
+  if (envAdded) next.env = env;
+  for (const [k, v] of Object.entries(incoming)) {
+    if (GLOBAL_SKIP.has(k) || next[k] !== undefined) continue;
+    next[k] = v;
+    added.push(k);
+  }
+  return { next, added };
+}
+
 /** Khoá bỏ trùng một dòng history.jsonl */
 function historyKey(line: string): string | null {
   try {

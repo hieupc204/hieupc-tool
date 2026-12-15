@@ -26,6 +26,8 @@ export interface PkgCounts {
   repoFiles: number;
   /** Có mục cài đặt của repo trong ~/.claude.json */
   settings: boolean;
+  /** File cài đặt chung (CLAUDE.md chung, settings.json, skills, agents, commands…); không có = gói không kèm */
+  global?: number;
 }
 
 export interface Manifest {
@@ -38,6 +40,8 @@ export interface Manifest {
   root: string;
   host: string;
   claudeVersion: string | null;
+  /** Thư mục home của máy xuất: đổi sang home máy nhập trong cài đặt chung */
+  home?: string;
   createdAt: number;
   counts: PkgCounts;
   /** Tổng dung lượng trước nén */
@@ -93,10 +97,31 @@ export interface LocalSummary {
   bytes: number;
   /** Phiên terminal đang chạy claude trong repo (chặn nhập) */
   running: number;
+  /** Cài đặt chung của Claude trên máy này (mang theo khi chọn Kèm cài đặt chung) */
+  global: GlobalSummary;
+  /** Trạng thái git: code không nằm trong gói, cần commit + push để máy kia có */
+  git: GitState | null;
+}
+
+export interface GlobalSummary {
+  files: number;
+  bytes: number;
+  /** MCP server cấp người dùng trong ~/.claude.json */
+  mcp: number;
+}
+
+export interface GitState {
+  branch: string | null;
+  /** Số file chưa commit (kể cả chưa track) */
+  dirty: number;
+  /** Nhánh theo dõi trên remote; null = nhánh chưa push lần nào */
+  upstream: string | null;
+  /** Số commit chưa push (so với lần fetch gần nhất); null khi chưa có upstream */
+  ahead: number | null;
 }
 
 export type ImportKind = 'new' | 'update' | 'same' | 'keep' | 'conflict' | 'imported';
-export type ImportArea = 'session' | 'subagent' | 'memory' | 'project' | 'file-history' | 'tasks' | 'plans' | 'repo';
+export type ImportArea = 'session' | 'subagent' | 'memory' | 'project' | 'file-history' | 'tasks' | 'plans' | 'repo' | 'global';
 
 export interface ImportItem {
   area: ImportArea;
@@ -115,6 +140,8 @@ export interface ImportPreview {
   totals: Record<ImportKind, number>;
   settings: { allowedTools: string[]; mcpServers: string[]; other: string[]; missing: boolean };
   permissions: string[];
+  /** Cài đặt chung: mục thêm vào ~/.claude/settings.json, MCP server cấp người dùng thêm vào */
+  global: { settings: string[]; mcp: string[] };
   history: { add: number; dup: number };
   /** Lý do không nhập được ngay (vd. đang có claude chạy); null = nhập được */
   blocked: string | null;
@@ -191,6 +218,7 @@ export const AREA_LABEL: Record<ImportArea, string> = {
   tasks: 'Task',
   plans: 'Kế hoạch',
   repo: 'File trong repo',
+  global: 'Cài đặt chung',
 };
 
 export const emptyCounts = (): PkgCounts => ({

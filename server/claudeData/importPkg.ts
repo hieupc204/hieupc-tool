@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
+import os from 'node:os';
 import { appendFile, copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ImportArea, ImportItem, ImportKind, ImportPreview, ImportResult, Manifest, UndoResult } from '../../shared/claudeData.ts';
 import { excludeLocal } from '../harness/config.ts';
-import { decideJsonl, historyToAdd, mergeLocalSettings, mergeProjectEntry } from './merge.ts';
+import { GLOBAL_DIRS, GLOBAL_FILES } from './collect.ts';
+import { decideJsonl, historyToAdd, mergeGlobalSettings, mergeLocalSettings, mergeProjectEntry } from './merge.ts';
 import { CdError, type OpenedPackage } from './pkg.ts';
-import { cdConfig, claudeDir, claudeJsonFile, encodeProject, isTextFile, projectsDir, rewritePaths, sha256, walkFiles, writeAtomic } from './paths.ts';
+import { cdConfig, claudeDir, claudeJsonFile, encodeProject, isTextFile, projectsDir, rewritePaths, sha256, slug, walkFiles, writeAtomic } from './paths.ts';
 
 // Nhập gói vào máy này (CDS-02): đổi đường dẫn cũ → mới, gộp không ghi đè, sao lưu + journal để hoàn tác.
 
@@ -28,6 +30,12 @@ export interface Plan {
   settingsMissing: boolean;
   history: { add: string[]; dup: number };
   permissions: string[];
+  /** Mốc mới cho memory / CLAUDE.local.md sau khi nhập: đường dẫn trong gói → sha bản trong gói (đã đổi đường dẫn) */
+  baseAfter: Record<string, string>;
+  /** Mục thêm vào ~/.claude/settings.json (cài đặt chung) */
+  globalSettings: string[];
+  /** MCP server cấp người dùng sẽ thêm vào ~/.claude.json */
+  globalMcp: { incoming: Record<string, unknown>; added: string[] } | null;
 }
 
 const readMaybe = (file: string) => readFile(file).catch(() => null);
@@ -50,6 +58,12 @@ export function splitProject(rel: string): { sub: string; rest: string } | null 
   return { sub, rest: m[2] };
 }
 
+/** File văn bản người / Claude sửa tay (memory, CLAUDE.local.md): gộp theo mốc đồng bộ thay vì theo độ dài */
+export function isMergeable(rel: string): boolean {
+  if (rel.startsWith('global/')) return rel !== 'global/settings.json' && rel !== 'global/mcp.json';
+  return areaOf(rel) === 'memory' || rel === 'repo/CLAUDE.local.md';
+}
+
 function areaOf(rel: string): ImportArea {
   const p = splitProject(rel);
   if (p) {
@@ -62,6 +76,7 @@ function areaOf(rel: string): ImportArea {
   if (rel.startsWith('file-history/')) return 'file-history';
   if (rel.startsWith('tasks/')) return 'tasks';
   if (rel.startsWith('plans/')) return 'plans';
+  if (rel.startsWith('global/')) return 'global';
   return 'repo';
 }
 
@@ -73,6 +88,10 @@ function destOf(rel: string, root: string): string {
   const tail = rest.join('/');
   if (top === 'repo') return path.join(root, tail);
   if (top === 'file-history' || top === 'tasks' || top === 'plans') return path.join(claudeDir(), top, tail);
+  if (top === 'global') {
+    const [first, ...more] = rest;
+    if ((GLOBAL_FILES.includes(first) && !more.length) || (GLOBAL_DIRS.includes(first) && more.length)) return path.join(claudeDir(), tail);
+  }
   throw new CdError(400, `File lạ trong gói: ${rel}`);
 }
 
@@ -83,20 +102,52 @@ const importedName = (file: string) => {
 };
 
 /** Lập kế hoạch nhập, chưa ghi gì */
-export async function planImport(pkg: OpenedPackage, root: string, thisHost: string): Promise<Plan> {
+export async function planImport(pkg: OpenedPackage, root: string, thisHost: string, base: Record<string, string> = {}): Promise<Plan> {
   const m: Manifest = pkg.manifest;
   const from = m.root;
   const ops: Op[] = [];
+  const baseAfter: Record<string, string> = {};
+  let globalSettings: string[] = [];
+  // Cài đặt chung: đổi cả home máy kia → home máy này (vd. /Users/a/.claude/skills → /Users/b/.claude/skills)
+  const homeFrom = m.home;
+  const homeTo = os.homedir();
   let permissions: string[] = [];
 
   for (const f of await walkFiles(pkg.dir)) {
-    if (f.rel === 'manifest.json' || f.rel === 'claude-json.json' || f.rel === 'history.jsonl') continue;
+    if (f.rel === 'manifest.json' || f.rel === 'claude-json.json' || f.rel === 'history.jsonl' || f.rel === 'global/mcp.json') continue;
     const area = areaOf(f.rel);
     const dest = destOf(f.rel, root);
     const raw = await readFile(f.abs);
     // Bản lưu trong file-history là nội dung file thật: không đổi đường dẫn
     const text = isTextFile(f.rel) && area !== 'file-history';
-    const incoming: Buffer | string = text ? rewritePaths(raw.toString('utf8'), from, root) : raw;
+    let incoming: Buffer | string = text ? rewritePaths(raw.toString('utf8'), from, root) : raw;
+    if (area === 'global' && typeof incoming === 'string' && homeFrom && homeFrom !== homeTo) incoming = rewritePaths(incoming, homeFrom, homeTo);
+    if (isMergeable(f.rel)) baseAfter[f.rel] = sha256(incoming);
+
+    if (f.rel === 'global/settings.json') {
+      let inc: Record<string, unknown>;
+      let local: Record<string, unknown> | null = null;
+      try {
+        inc = JSON.parse(String(incoming)) as Record<string, unknown>;
+        const localRaw = await readMaybe(dest);
+        if (localRaw) local = JSON.parse(localRaw.toString('utf8')) as Record<string, unknown>;
+      } catch {
+        ops.push({ area, path: f.rel, kind: 'keep', note: 'Không đọc được JSON, giữ nguyên settings.json máy này', writes: [] });
+        continue;
+      }
+      const { next, added } = mergeGlobalSettings(local, inc);
+      globalSettings = added;
+      if (!added.length) ops.push({ area, path: f.rel, kind: 'same', writes: [] });
+      else
+        ops.push({
+          area,
+          path: f.rel,
+          kind: local ? 'update' : 'new',
+          note: `Thêm ${added.length} mục (bỏ qua hook, status line)`,
+          writes: [{ dest, data: `${JSON.stringify(next, null, 2)}\n` }],
+        });
+      continue;
+    }
 
     if (f.rel === 'repo/.claude/settings.local.json') {
       let inc: Record<string, unknown>;
@@ -168,12 +219,30 @@ export async function planImport(pkg: OpenedPackage, root: string, thisHost: str
       continue;
     }
 
-    // Memory, CLAUDE.local.md: không ghi đè, lưu bản nhập cạnh bên để người dùng tự gộp
-    if (area === 'memory' || f.rel === 'repo/CLAUDE.local.md') {
-      const side = importedName(dest);
+    // Memory, CLAUDE.local.md: so 3 phía với mốc lần đồng bộ trước
+    if (isMergeable(f.rel)) {
+      const mark = base[f.rel];
+      if (mark && mark === sha256(localBuf)) {
+        ops.push({ area, path: f.rel, kind: 'update', note: 'Máy này chưa sửa từ lần đồng bộ trước, lấy bản mới', writes: [{ dest, data: incoming }] });
+        continue;
+      }
+      if (mark && mark === sha256(incoming)) {
+        ops.push({ area, path: f.rel, kind: 'keep', note: 'Chỉ máy này sửa từ lần đồng bộ trước, giữ bản máy này', writes: [] });
+        continue;
+      }
+      // Cả hai máy cùng sửa (hoặc chưa có mốc): không ghi đè, lưu bản nhập cạnh bên để tự gộp.
+      // Cài đặt chung để ở ~/.claude/sync-imported/<máy>/: để cạnh bên trong commands/, skills/ thì claude sẽ nạp nhầm
+      const side = area === 'global' ? path.join(claudeDir(), 'sync-imported', slug(m.host), f.rel.slice('global/'.length)) : importedName(dest);
       const sideBuf = await readMaybe(side);
       if (sideBuf && sideBuf.toString('utf8') === String(incoming)) ops.push({ area, path: f.rel, kind: 'same', note: 'Đã lưu bản nhập lần trước', writes: [] });
-      else ops.push({ area, path: f.rel, kind: 'imported', note: `Khác bản máy này, lưu thành ${path.basename(side)}`, writes: [{ dest: side, data: incoming }] });
+      else
+        ops.push({
+          area,
+          path: f.rel,
+          kind: 'imported',
+          note: mark ? `Cả hai máy cùng sửa, lưu bản nhập thành ${path.basename(side)}` : `Khác bản máy này (chưa có mốc đồng bộ), lưu thành ${path.basename(side)}`,
+          writes: [{ dest: side, data: incoming }],
+        });
       continue;
     }
     ops.push({ area, path: f.rel, kind: 'keep', note: 'Khác bản máy này, giữ bản máy này', writes: [] });
@@ -204,7 +273,22 @@ export async function planImport(pkg: OpenedPackage, root: string, thisHost: str
   const existing = (await readMaybe(path.join(claudeDir(), 'history.jsonl')))?.toString('utf8') ?? '';
   const history = historyToAdd(existing, lines);
 
-  return { ops, settings, settingsMissing, history, permissions };
+  // MCP server cấp người dùng: chỉ thêm server máy này chưa có
+  let globalMcp: Plan['globalMcp'] = null;
+  const incMcpRaw = await readMaybe(path.join(pkg.dir, 'global', 'mcp.json'));
+  if (incMcpRaw) {
+    const cj = await readMaybe(claudeJsonFile());
+    if (cj) {
+      let text = rewritePaths(incMcpRaw.toString('utf8'), from, root);
+      if (homeFrom && homeFrom !== homeTo) text = rewritePaths(text, homeFrom, homeTo);
+      const incoming = JSON.parse(text) as Record<string, unknown>;
+      const have = (JSON.parse(cj.toString('utf8')) as { mcpServers?: Record<string, unknown> }).mcpServers ?? {};
+      const added = Object.keys(incoming).filter((k) => !(k in have));
+      if (added.length) globalMcp = { incoming, added };
+    }
+  }
+
+  return { ops, settings, settingsMissing, history, permissions, baseAfter, globalSettings, globalMcp };
 }
 
 export function previewOf(plan: Plan): Omit<ImportPreview, 'pkg' | 'from' | 'to' | 'blocked' | 'warnings'> {
@@ -219,6 +303,7 @@ export function previewOf(plan: Plan): Omit<ImportPreview, 'pkg' | 'from' | 'to'
     totals,
     settings: plan.settings?.added ?? { allowedTools: [], mcpServers: [], other: [], missing: plan.settingsMissing },
     permissions: plan.permissions,
+    global: { settings: plan.globalSettings, mcp: plan.globalMcp?.added ?? [] },
     history: { add: plan.history.add.length, dup: plan.history.dup },
   };
 }
@@ -237,6 +322,8 @@ export interface Journal {
   /** Mục projects[root] trong ~/.claude.json trước khi nhập; undefined = chưa có mục */
   claudeJson: { touched: boolean; before?: unknown };
   historyAdded: string[];
+  /** MCP server cấp người dùng đã thêm (gỡ khi hoàn tác) */
+  globalMcpAdded?: string[];
 }
 
 export const backupRoot = () => path.join(cdConfig.dataDir, 'claude-data-backups');
@@ -290,6 +377,25 @@ export async function applyImport(
       await writeAtomic(file, `${JSON.stringify(json, null, 2)}\n`);
     }
 
+    if (plan.globalMcp) {
+      step('Đang thêm MCP server cấp người dùng…');
+      const file = claudeJsonFile();
+      const json = JSON.parse(await readFile(file, 'utf8')) as { mcpServers?: Record<string, unknown> };
+      const servers = { ...(json.mcpServers ?? {}) };
+      const added: string[] = [];
+      for (const name of plan.globalMcp.added) {
+        if (name in servers) continue;
+        servers[name] = plan.globalMcp.incoming[name];
+        added.push(name);
+      }
+      if (added.length) {
+        await copyFile(file, path.join(dir, 'claude-global.json'));
+        json.mcpServers = servers;
+        await writeAtomic(file, `${JSON.stringify(json, null, 2)}\n`);
+        journal.globalMcpAdded = added;
+      }
+    }
+
     if (plan.history.add.length) {
       step('Đang thêm lịch sử prompt…');
       const file = path.join(claudeDir(), 'history.jsonl');
@@ -309,7 +415,7 @@ export async function applyImport(
   const totals = previewOf(plan).totals;
   return {
     journal,
-    result: { id, written, totals, history: journal.historyAdded.length, settings: journal.claudeJson.touched },
+    result: { id, written, totals, history: journal.historyAdded.length, settings: journal.claudeJson.touched || !!journal.globalMcpAdded?.length },
   };
 }
 
@@ -349,6 +455,14 @@ export async function revert(journal: Journal): Promise<UndoResult> {
     if (journal.claudeJson.before === undefined) delete projects[journal.root];
     else projects[journal.root] = journal.claudeJson.before;
     json.projects = projects;
+    await writeAtomic(file, `${JSON.stringify(json, null, 2)}\n`);
+  }
+  if (journal.globalMcpAdded?.length) {
+    const file = claudeJsonFile();
+    const json = JSON.parse(await readFile(file, 'utf8')) as { mcpServers?: Record<string, unknown> };
+    const servers = { ...(json.mcpServers ?? {}) };
+    for (const name of journal.globalMcpAdded) delete servers[name];
+    json.mcpServers = servers;
     await writeAtomic(file, `${JSON.stringify(json, null, 2)}\n`);
   }
   if (journal.historyAdded.length) {

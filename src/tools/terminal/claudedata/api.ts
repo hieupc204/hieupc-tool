@@ -43,12 +43,13 @@ export const claudeDataApi = {
   setDrive: (driveUrl: string, remote?: string) => request<Settings>(`${BASE}/settings`, { method: 'PUT', body: { driveUrl, remote } }),
   summary: (repo: string) => request<LocalSummary>(`${BASE}/summary?${q(repo)}`),
   packages: (repo: string) => request<{ packages: PackageEntry[] }>(`${BASE}/packages?${q(repo)}`),
-  exportRepo: (repo: string) => request<{ job: JobView }>(`${BASE}/export`, { method: 'POST', body: { repo } }),
+  /** global: kèm cài đặt chung của Claude */
+  exportRepo: (repo: string, global = false) => request<{ job: JobView }>(`${BASE}/export`, { method: 'POST', body: { repo, global } }),
   /** source 'file' = gói vừa tải lên bằng Nhập từ file; bỏ trống = gói ở nơi đồng bộ */
   preview: (repo: string, file: string, source?: PackageSource) => request<{ job: JobView }>(`${BASE}/preview`, { method: 'POST', body: { repo, file, source } }),
   importPkg: (repo: string, file: string, source?: PackageSource) => request<{ job: JobView }>(`${BASE}/import`, { method: 'POST', body: { repo, file, source } }),
   /** Đóng gói để trình duyệt tải về (chuyển tay qua Drive / USB, không cần đăng nhập) */
-  exportFile: (repo: string) => request<{ job: JobView }>(`${BASE}/export-file`, { method: 'POST', body: { repo } }),
+  exportFile: (repo: string, global = false) => request<{ job: JobView }>(`${BASE}/export-file`, { method: 'POST', body: { repo, global } }),
   downloadUrl: (file: string) => `${BASE}/download/${encodeURIComponent(file)}`,
   /** Gửi file gói lên server (nội dung file là body) */
   upload: async (repo: string, file: File): Promise<{ package: PackageEntry }> => {

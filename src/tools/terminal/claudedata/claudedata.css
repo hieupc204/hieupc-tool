@@ -88,3 +88,7 @@
 .cd-auto { margin-top: 26px; border-top: 1px solid var(--line); padding-top: 14px; }
 .cd-auto > summary { cursor: pointer; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--mute); font-weight: 600; margin-bottom: 10px; }
 .cd-auto[open] > summary { margin-bottom: 12px; }
+
+/* Kèm cài đặt chung (CDS-07) */
+.cd-check { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0 4px; font-size: 13px; line-height: 1.45; cursor: pointer; }
+.cd-check input { margin-top: 3px; accent-color: var(--acc); }

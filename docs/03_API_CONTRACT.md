@@ -48,6 +48,7 @@
 - `GET /api/claude-data/summary?repo` — dữ liệu Claude của repo trên máy này (số phiên, memory, dung lượng, số phiên claude đang chạy)
 - `GET /api/claude-data/packages?repo` — gói của cùng repo (khớp link origin) trong thư mục đồng bộ
 - Chuyển bằng file (không cần đăng nhập): `POST /api/claude-data/export-file` `{ repo }` → `202 { job }`, xong thì `GET /api/claude-data/download/:file` tải gói về; `POST /api/claude-data/upload?repo` (body là nội dung file gói, `application/octet-stream`, tối đa 4 GB) → `{ package }` hoặc `400` khi không phải gói / gói của repo khác; xem trước / nhập gói đó bằng `source: 'file'`
+- `POST /api/claude-data/export` / `export-file` nhận thêm `global: true` để kèm cài đặt chung; `GET /summary` trả thêm `global { files, bytes, mcp }` và `git { branch, dirty, upstream, ahead }` (null khi không phải repo git); xem trước trả thêm `global { settings, mcp }`
 - `POST /api/claude-data/export` `{ repo }` · `POST /api/claude-data/preview` `{ repo, file }` · `POST /api/claude-data/import` `{ repo, file }` · `POST /api/claude-data/undo` `{ repo }` → `202 { job }`; việc chạy nền, hỏi tiến độ bằng `GET /api/claude-data/jobs/:id` (hoặc `GET /api/claude-data/jobs?repo` lấy việc gần nhất). Nhập / hoàn tác trả `409` khi repo đang có claude chạy hoặc đang có việc dở
 
 **Ngoài `/api`**

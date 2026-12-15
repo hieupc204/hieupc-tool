@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { KEEP_PACKAGES, type Manifest, PKG_FORMAT, PKG_VERSION, type PackageEntry, type PkgFile, type Sidecar } from '../../shared/claudeData.ts';
-import { collect, repoKeyOf } from './collect.ts';
+import { collect, collectGlobal, repoKeyOf } from './collect.ts';
 import { sha256, sha256File, slug, writeAtomic } from './paths.ts';
 
 // Gói dữ liệu Claude CLI trong thư mục đồng bộ (CDS-01): <repo>__<máy>__<thời điểm>.tar.gz + .manifest.json cạnh bên.
@@ -38,6 +38,8 @@ export interface ExportOptions {
   syncDir: string;
   host: string;
   claudeVersion: string | null;
+  /** Kèm cài đặt chung của Claude (CLAUDE.md chung, settings.json, skills, agents, commands, MCP cấp người dùng) */
+  includeGlobal?: boolean;
   onStep?: (step: string) => void;
 }
 
@@ -46,6 +48,12 @@ export async function exportRepo(opts: ExportOptions): Promise<{ file: string; m
   const step = opts.onStep ?? (() => {});
   step('Đang gom dữ liệu…');
   const inv = await collect(opts.root);
+  if (opts.includeGlobal) {
+    const g = await collectGlobal();
+    inv.entries.push(...g.entries);
+    inv.counts.global = g.entries.length + (g.mcp ? 1 : 0);
+    inv.globalMcp = g.mcp;
+  }
   if (!inv.entries.length && !inv.history.length && !inv.claudeEntry) throw new CdError(404, 'Repo này chưa có dữ liệu Claude Code nào để xuất');
   const repoKey = await repoKeyOf(opts.root);
   const staging = await mkdtemp(path.join(os.tmpdir(), 'wt-cds-'));
@@ -64,7 +72,9 @@ export async function exportRepo(opts: ExportOptions): Promise<{ file: string; m
     const extra: [string, string][] = [];
     if (inv.claudeEntry) extra.push(['claude-json.json', `${JSON.stringify(inv.claudeEntry, null, 2)}\n`]);
     if (inv.history.length) extra.push(['history.jsonl', `${inv.history.join('\n')}\n`]);
+    if (inv.globalMcp) extra.push(['global/mcp.json', `${JSON.stringify(inv.globalMcp, null, 2)}\n`]);
     for (const [name, text] of extra) {
+      await mkdir(path.dirname(path.join(staging, name)), { recursive: true });
       await writeFile(path.join(staging, name), text);
       files.push({ path: name, size: Buffer.byteLength(text), sha256: sha256(text) });
     }
@@ -78,6 +88,7 @@ export async function exportRepo(opts: ExportOptions): Promise<{ file: string; m
       root: opts.root,
       host: opts.host,
       claudeVersion: opts.claudeVersion,
+      home: os.homedir(),
       createdAt,
       counts: inv.counts,
       bytes: files.reduce((n, f) => n + f.size, 0),

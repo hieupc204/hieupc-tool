@@ -609,4 +609,103 @@ describe('CDS-05 Chuyển bằng file (không cần đăng nhập)', () => {
 
     assert.equal((await fetch(`${base}/download/..%2F..%2Fetc%2Fpasswd`)).status, 400);
   });
+  test('CDS-06 chuyền tay A → B → A: memory chỉ một máy sửa thì lấy bản mới, cả hai cùng sửa mới lưu .imported', async () => {
+    const memOf = (claude: string, root: string, name: string) => path.join(claude, 'projects', paths.encodeProject(root), 'memory', name);
+    const send = async (fromHost: string, fromRoot: string, fromClaude: string, toHost: string, toRoot: string, toClaude: string) => {
+      asMachine(fromHost, fromRoot, fromClaude);
+      const ex = await done(await post('/export-file', { repo: fromRoot }));
+      const bytes = new Uint8Array(await (await fetch(`${base}/download/${ex.file}`)).arrayBuffer());
+      asMachine(toHost, toRoot, toClaude);
+      const up = await upload(toRoot, bytes);
+      assert.equal(up.status, 200, JSON.stringify(up.data));
+      const pv = await done(await post('/preview', { repo: toRoot, file: up.data.package.file, source: 'file' }));
+      await done(await post('/import', { repo: toRoot, file: up.data.package.file, source: 'file' }));
+      return pv as { items: { path: string; kind: string }[] };
+    };
+    const kindOf = (pv: { items: { path: string; kind: string }[] }, name: string) => pv.items.find((i) => i.path.endsWith(`memory/${name}`))?.kind ?? 'same';
+
+    const rootH = makeRepo(path.join(realTmp, 'mayB', 'handoff'));
+    // Ngày 1: A → B
+    await send('mayA', rootA, claudeA, 'mayB', rootH, claudeB);
+    // Ngày 2: B sửa memory, B → A: A chưa sửa nên lấy bản của B, không sinh .imported
+    write(memOf(claudeB, rootH, 'rule.md'), 'Ngày 2 máy B ghi thêm\n');
+    let pv = await send('mayB', rootH, claudeB, 'mayA', rootA, claudeA);
+    assert.equal(kindOf(pv, 'rule.md'), 'update');
+    assert.equal(read(memOf(claudeA, rootA, 'rule.md')), 'Ngày 2 máy B ghi thêm\n');
+    assert.ok(!existsSync(memOf(claudeA, rootA, 'rule.imported.md')));
+
+    // Ngày 3: chỉ A sửa rồi nhận lại gói cũ của B (B chưa đổi) → giữ bản A
+    write(memOf(claudeA, rootA, 'rule.md'), 'Ngày 3 máy A sửa\n');
+    pv = await send('mayB', rootH, claudeB, 'mayA', rootA, claudeA);
+    assert.equal(kindOf(pv, 'rule.md'), 'keep');
+    assert.equal(read(memOf(claudeA, rootA, 'rule.md')), 'Ngày 3 máy A sửa\n');
+
+    // Cả hai cùng sửa → không ghi đè, lưu .imported
+    write(memOf(claudeB, rootH, 'rule.md'), 'Máy B sửa song song\n');
+    pv = await send('mayB', rootH, claudeB, 'mayA', rootA, claudeA);
+    assert.equal(kindOf(pv, 'rule.md'), 'imported');
+    assert.equal(read(memOf(claudeA, rootA, 'rule.md')), 'Ngày 3 máy A sửa\n');
+    assert.equal(read(memOf(claudeA, rootA, 'rule.imported.md')), 'Máy B sửa song song\n');
+  });
+  test('CDS-07 kèm cài đặt chung: gộp settings.json (bỏ hook), thêm skill / command / MCP, CLAUDE.md khác để ở sync-imported, hoàn tác gỡ hết', async () => {
+    const cjA = path.join(claudeA, '.claude.json');
+    const cjB = path.join(claudeB, '.claude.json');
+    write(path.join(claudeA, 'CLAUDE.md'), 'Lời dặn chung máy A\n');
+    write(
+      path.join(claudeA, 'settings.json'),
+      JSON.stringify({ permissions: { allow: ['Bash(ls)'] }, model: 'opus', env: { CHUNG: '1' }, hooks: { Stop: [] }, statusLine: { type: 'command', command: '/a/sl.sh' } }),
+    );
+    write(path.join(claudeA, 'skills', 'ky-nang', 'SKILL.md'), '---\nname: ky-nang\n---\n');
+    write(path.join(claudeA, 'skills', 'ky-nang', 'node_modules', 'x.js'), 'bỏ qua');
+    write(path.join(claudeA, 'commands', 'lenh.md'), 'Lệnh riêng\n');
+    write(cjA, JSON.stringify({ ...JSON.parse(read(cjA)), mcpServers: { m1: { command: 'm1' } } }));
+    write(path.join(claudeB, 'CLAUDE.md'), 'Lời dặn chung máy B\n');
+    write(path.join(claudeB, 'settings.json'), JSON.stringify({ permissions: { allow: ['Read'] }, model: 'sonnet' }));
+
+    asMachine('mayA', rootA, claudeA);
+    const sum = (await (await fetch(`${base}/summary?repo=${encodeURIComponent(rootA)}`)).json()) as Record<string, any>;
+    assert.equal(sum.global.files, 4);
+    assert.equal(sum.global.mcp, 1);
+    const ex = await done(await post('/export-file', { repo: rootA, global: true }));
+    const bytes = new Uint8Array(await (await fetch(`${base}/download/${ex.file}`)).arrayBuffer());
+
+    // Hai máy giả dùng chung data/: bỏ mốc đồng bộ máy A vừa ghi, máy B thật thì có data/ riêng
+    rmSync(path.join(realTmp, 'data', 'claude-data-base.json'), { force: true });
+    const rootG = makeRepo(path.join(realTmp, 'mayB', 'global-g'));
+    asMachine('mayB', rootG, claudeB);
+    const up = await upload(rootG, bytes);
+    assert.equal(up.data.package.counts.global, 5);
+    const pv = await done(await post('/preview', { repo: rootG, file: up.data.package.file, source: 'file' }));
+    assert.deepEqual(pv.global.mcp, ['m1']);
+    assert.deepEqual([...pv.global.settings].sort(), ['Bash(ls)', 'env CHUNG']);
+    await done(await post('/import', { repo: rootG, file: up.data.package.file, source: 'file' }));
+
+    const st = JSON.parse(read(path.join(claudeB, 'settings.json')));
+    assert.deepEqual(st.permissions.allow, ['Read', 'Bash(ls)']);
+    assert.equal(st.model, 'sonnet');
+    assert.equal(st.env.CHUNG, '1');
+    assert.equal(st.hooks, undefined);
+    assert.equal(st.statusLine, undefined);
+    assert.ok(existsSync(path.join(claudeB, 'skills', 'ky-nang', 'SKILL.md')));
+    assert.ok(!existsSync(path.join(claudeB, 'skills', 'ky-nang', 'node_modules')));
+    assert.equal(read(path.join(claudeB, 'commands', 'lenh.md')), 'Lệnh riêng\n');
+    assert.equal(read(path.join(claudeB, 'CLAUDE.md')), 'Lời dặn chung máy B\n');
+    assert.equal(read(path.join(claudeB, 'sync-imported', 'mayA', 'CLAUDE.md')), 'Lời dặn chung máy A\n');
+    assert.deepEqual(JSON.parse(read(cjB)).mcpServers, { m1: { command: 'm1' } });
+
+    await done(await post('/undo', { repo: rootG }));
+    assert.deepEqual(JSON.parse(read(cjB)).mcpServers, {});
+    assert.ok(!existsSync(path.join(claudeB, 'commands', 'lenh.md')));
+    assert.deepEqual(JSON.parse(read(path.join(claudeB, 'settings.json'))).permissions.allow, ['Read']);
+  });
+
+  test('CDS-07 tóm tắt báo code chưa commit / nhánh chưa push', async () => {
+    const rootK = makeRepo(path.join(realTmp, 'mayB', 'git-k'));
+    asMachine('mayB', rootK, claudeB);
+    write(path.join(rootK, 'moi.txt'), 'chưa commit');
+    const sum = (await (await fetch(`${base}/summary?repo=${encodeURIComponent(rootK)}`)).json()) as Record<string, any>;
+    assert.equal(sum.git.dirty, 1);
+    assert.equal(sum.git.upstream, null);
+    assert.equal(sum.git.branch, 'main');
+  });
 });

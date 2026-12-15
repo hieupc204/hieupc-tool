@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { open, readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { emptyCounts, type PkgCounts, type ProjectDirInfo } from '../../shared/claudeData.ts';
+import { emptyCounts, type GitState, type PkgCounts, type ProjectDirInfo } from '../../shared/claudeData.ts';
 import { historyOfRepo, normalizeRemote, pickProjectEntry } from './merge.ts';
 import { claudeDir, claudeJsonFile, encodeProject, projectsDir, walkFiles } from './paths.ts';
 
@@ -28,6 +28,8 @@ export interface Inventory {
   history: string[];
   counts: PkgCounts;
   bytes: number;
+  /** mcpServers cấp người dùng, chỉ có khi xuất kèm cài đặt chung */
+  globalMcp?: Record<string, unknown> | null;
 }
 
 /** Các file của repo người dùng được mang theo (đều là file riêng của máy, không vào git) */
@@ -174,4 +176,69 @@ export async function repoKeyOf(root: string): Promise<string> {
     // Không có origin / không phải repo git
   }
   return `dir:${path.basename(root).toLowerCase()}`;
+}
+
+// ---- Cài đặt chung của Claude (CDS-07): dùng cho mọi repo, mang theo khi người dùng chọn ----
+
+/** Thư mục và file trong ~/.claude được mang theo ở phần cài đặt chung */
+export const GLOBAL_DIRS = ['skills', 'agents', 'commands', 'output-styles'];
+export const GLOBAL_FILES = ['CLAUDE.md', 'settings.json'];
+const GLOBAL_SKIP_NAMES = new Set(['.git', 'node_modules', '.DS_Store']);
+const GLOBAL_MAX_FILE = 10 * 1024 * 1024;
+
+export interface GlobalInventory {
+  entries: Entry[];
+  /** mcpServers cấp người dùng trong ~/.claude.json */
+  mcp: Record<string, unknown> | null;
+  bytes: number;
+}
+
+export async function collectGlobal(): Promise<GlobalInventory> {
+  const base = claudeDir();
+  const entries: Entry[] = [];
+  for (const name of GLOBAL_FILES) {
+    const abs = path.join(base, name);
+    const st = await stat(abs).catch(() => null);
+    if (st?.isFile()) entries.push({ rel: `global/${name}`, abs, size: st.size });
+  }
+  for (const dir of GLOBAL_DIRS) {
+    for (const f of await walkFiles(path.join(base, dir))) {
+      if (f.rel.split('/').some((seg) => GLOBAL_SKIP_NAMES.has(seg)) || f.size > GLOBAL_MAX_FILE) continue;
+      entries.push({ rel: `global/${dir}/${f.rel}`, abs: f.abs, size: f.size });
+    }
+  }
+  let mcp: Record<string, unknown> | null = null;
+  try {
+    const json = JSON.parse(await readFile(claudeJsonFile(), 'utf8')) as { mcpServers?: unknown };
+    if (json.mcpServers && typeof json.mcpServers === 'object' && Object.keys(json.mcpServers).length) mcp = json.mcpServers as Record<string, unknown>;
+  } catch {
+    mcp = null;
+  }
+  return { entries, mcp, bytes: entries.reduce((n, e) => n + e.size, 0) };
+}
+
+// ---- Trạng thái git: code không nằm trong gói ----
+
+const git = async (root: string, args: string[]) => (await execFileAsync('git', args, { cwd: root, timeout: 10_000, maxBuffer: 16 * 1024 * 1024 })).stdout;
+
+/** Nhánh, số file chưa commit, số commit chưa push; không phải repo git thì null */
+export async function gitState(root: string): Promise<GitState | null> {
+  let branch: string | null;
+  try {
+    // branch --show-current chạy được cả khi repo chưa có commit; HEAD tách rời thì trả rỗng
+    branch = (await git(root, ['branch', '--show-current'])).trim() || null;
+  } catch {
+    return null;
+  }
+  const status = await git(root, ['status', '--porcelain']).catch(() => '');
+  const dirty = status.split('\n').filter((l) => l.trim()).length;
+  let upstream: string | null = null;
+  let ahead: number | null = null;
+  try {
+    upstream = (await git(root, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'])).trim() || null;
+    if (upstream) ahead = Number((await git(root, ['rev-list', '--count', '@{u}..HEAD'])).trim()) || 0;
+  } catch {
+    upstream = null;
+  }
+  return { branch, dirty, upstream, ahead };
 }
