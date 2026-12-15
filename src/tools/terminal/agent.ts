@@ -57,6 +57,7 @@ export const agentApi = {
   installStatusLine: () => request<HookStatus>('/api/agent/statusline', { method: 'POST' }),
   uninstallStatusLine: () => request<HookStatus>('/api/agent/statusline', { method: 'DELETE' }),
   usage: () => request<{ usage: Usage | null }>('/api/agent/usage'),
+  state: (session: string) => request<{ agent: AgentState | null }>(`/api/agent/state/${encodeURIComponent(session)}`),
   shells: () => request<{ shells: string[]; loginShell: string | null }>('/api/agent/shells'),
   clearHistory: (serverId: string) =>
     request<{ ok: boolean }>(`/api/agent/history/${encodeURIComponent(serverId)}`, { method: 'DELETE' }),

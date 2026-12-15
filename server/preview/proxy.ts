@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
@@ -9,6 +10,19 @@ import { fileURLToPath } from 'node:url';
 // request mạng và chọn phần tử. Chỉ trỏ tới cổng loopback, nên không mở thêm gì ra ngoài máy.
 
 export const CLIENT_PATH = '/__webtool_preview.js';
+/** html2canvas cho script trong trang: chỉ tải khi cần chụp vùng góp ý (AGT-13) */
+export const SHOT_LIB_PATH = '/__webtool_preview_h2c.js';
+let shotLib: string | null = null;
+function readShotLib(): string | null {
+  if (shotLib === null) {
+    try {
+      shotLib = readFileSync(createRequire(import.meta.url).resolve('html2canvas/dist/html2canvas.min.js'), 'utf8');
+    } catch {
+      return null;
+    }
+  }
+  return shotLib;
+}
 /** Dev server có thể chỉ nghe IPv4 (127.0.0.1) hoặc chỉ IPv6 (::1, Vite mới): gọi qua localhost, Node thử cả hai */
 const UPSTREAM = 'localhost';
 const CLIENT = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'client.js'), 'utf8');
@@ -76,6 +90,12 @@ function handle(target: number, own: () => number) {
     if (req.url?.split('?')[0] === CLIENT_PATH) {
       res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
       res.end(CLIENT);
+      return;
+    }
+    if (req.url?.split('?')[0] === SHOT_LIB_PATH) {
+      const lib = readShotLib();
+      res.writeHead(lib ? 200 : 404, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'max-age=3600' });
+      res.end(lib ?? '');
       return;
     }
     const headers = rewriteHeaders(req.headers, target);
@@ -170,10 +190,110 @@ export function proxyFor(target: number): Promise<number> {
   return p.then((x) => x.port);
 }
 
+// ---- Bản thiết kế ngoài máy (Kiểm tra UI) ----
+// Proxy riêng cho một link: chỉ tải đúng trang HTML đó (server tải, không chuyển tiếp request nào khác), chèn script
+// của Web Tool và <base> trỏ về nơi gốc để ảnh / CSS / JS của trang tải thẳng từ đó. Trang chạy ở origin của proxy
+// (127.0.0.1:<cổng riêng>), không phải origin của Web Tool, nên không gọi được /api.
+
+const MAX_REMOTE_HTML = 5 * 1024 * 1024;
+const designs = new Map<string, Promise<Proxy>>();
+/** Hàm tải trang (thay được trong test) */
+export const remoteIO = { fetch: (url: string, init: RequestInit) => fetch(url, init) };
+
+/** Link bản thiết kế hợp lệ: http(s), không trỏ vào máy này hay mạng nội bộ (bản trên máy thì dùng dev server) */
+export function remoteUrl(input: unknown): URL | null {
+  if (typeof input !== 'string' || input.length > 2000) return null;
+  let url: URL;
+  try {
+    url = new URL(input.trim());
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+  if (url.username || url.password) return null;
+  const h = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h === '0.0.0.0') return null;
+  if (/^(127|10)\.|^192\.168\.|^169\.254\.|^172\.(1[6-9]|2\d|3[01])\./.test(h)) return null;
+  if (h.includes(':') && (h === '::1' || h === '::' || /^f[cd]|^fe80/.test(h))) return null;
+  return url;
+}
+
+/** Chèn <base> (trang chưa có) và script của Web Tool vào đầu <head> */
+export function injectRemote(html: string, base: string, ownPort: number): string {
+  // Script ghi đường dẫn tuyệt đối về proxy: sau <base>, đường dẫn /… sẽ trỏ về nơi gốc của trang
+  const script = `<script src="http://localhost:${ownPort}${CLIENT_PATH}"></script>`;
+  const tag = /<base\s/i.test(html) ? '' : `<base href="${base.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}">`;
+  const at = /<head[^>]*>/i.exec(html) ?? /<!doctype[^>]*>/i.exec(html);
+  const end = at ? at.index + at[0].length : 0;
+  return html.slice(0, end) + script + tag + html.slice(end);
+}
+
+function designHandle(target: URL, own: () => number) {
+  return async (req: http.IncomingMessage, res: http.ServerResponse) => {
+    if (!hostAllowed(req.headers.host) || !originAllowed(req.headers, own())) {
+      res.writeHead(403).end('Chỉ mở từ máy này');
+      return;
+    }
+    const p = req.url?.split('?')[0];
+    if (p === CLIENT_PATH || p === SHOT_LIB_PATH) {
+      const body = p === CLIENT_PATH ? CLIENT : readShotLib();
+      res.writeHead(body ? 200 : 404, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(body ?? '');
+      return;
+    }
+    // Chỉ trả trang thiết kế (GET); request khác của trang đã đi thẳng về nơi gốc nhờ <base>
+    if (req.method !== 'GET' || p !== '/') {
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('Không có');
+      return;
+    }
+    const fail = (msg: string) => {
+      if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/html; charset=utf-8' });
+      res.end(`<p style="font:14px sans-serif;padding:24px">${msg.replace(/</g, '&lt;')}</p>`);
+    };
+    try {
+      const page = new URL(target.href);
+      page.hash = '';
+      const up = await remoteIO.fetch(page.href, { redirect: 'follow', signal: AbortSignal.timeout(15000), headers: { accept: 'text/html' } });
+      // Chuyển hướng sang máy này / mạng nội bộ thì thôi
+      if (!remoteUrl(up.url || page.href)) return fail('Link bản thiết kế chuyển hướng vào mạng nội bộ, không mở.');
+      if (!String(up.headers.get('content-type') ?? '').includes('text/html')) return fail(`Link không phải trang HTML (mã ${up.status}).`);
+      const buf = Buffer.from(await up.arrayBuffer());
+      if (buf.length > MAX_REMOTE_HTML) return fail('Trang thiết kế quá lớn.');
+      const body = Buffer.from(injectRemote(buf.toString('utf8'), up.url || page.href, own()));
+      res.writeHead(up.status, { 'content-type': 'text/html; charset=utf-8', 'content-length': String(body.length), 'cache-control': 'no-store' });
+      res.end(body);
+    } catch (err) {
+      fail(`Không tải được bản thiết kế: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+}
+
+/** Proxy cho một link bản thiết kế (tạo khi cần, dùng lại theo link không tính phần #) */
+export function designProxyFor(url: URL): Promise<number> {
+  const key = url.href.split('#')[0];
+  let p = designs.get(key);
+  if (!p) {
+    p = new Promise<Proxy>((resolve, reject) => {
+      let port = 0;
+      const server = http.createServer(designHandle(url, () => port));
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => {
+        port = (server.address() as net.AddressInfo).port;
+        blocked.add(port);
+        resolve({ server, port });
+      });
+    });
+    designs.set(key, p);
+    p.catch(() => designs.delete(key));
+  }
+  return p.then((x) => x.port);
+}
+
 /** Đóng mọi proxy (test) */
 export async function closeProxies(): Promise<void> {
-  const all = [...proxies.values()];
+  const all = [...proxies.values(), ...designs.values()];
   proxies.clear();
+  designs.clear();
   for (const s of tunnels) s.destroy();
   tunnels.clear();
   for (const p of all) {

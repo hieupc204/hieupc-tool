@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, beforeEach, describe, test } from 'node:test';
@@ -28,7 +28,6 @@ function makeRepo(files: Record<string, string> = {}): string {
   const root = path.join(tmp, `repo${++repoCount}`);
   mkdirSync(path.join(root, 'docs', 'tasks'), { recursive: true });
   writeFileSync(path.join(root, 'README.md'), 'x\n');
-  writeFileSync(path.join(root, '.gitignore'), '.webtool/\n');
   for (const [file, text] of Object.entries(files)) {
     mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     writeFileSync(path.join(root, file), text);
@@ -66,39 +65,67 @@ describe('AGT-07 cấu hình quy trình', () => {
     assert.equal(h.defaultModel, 'auto');
   });
 
-  test('lưu: ghi script + settings, giữ hook khác của repo, lưu lại không nhân đôi', async () => {
+  test('lưu: ghi script + settings.local, giữ hook khác của repo, lưu lại không nhân đôi, không vào git', async () => {
     const repo = makeRepo({
-      '.claude/settings.json': JSON.stringify({ model: 'opus', hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo mine' }] }] } }),
+      '.claude/settings.json': JSON.stringify({ model: 'opus' }),
     });
+    writeFileSync(
+      path.join(repo, config.LOCAL_SETTINGS),
+      JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo mine' }] }] } }),
+    );
     const h = shared.defaultHarness({ test: 'true', lint: '' });
     await config.saveHarness(repo, h);
     await config.saveHarness(repo, h);
-    const settings = JSON.parse(readFileSync(path.join(repo, '.claude', 'settings.json'), 'utf8'));
-    assert.equal(settings.model, 'opus');
+    assert.equal(readFileSync(path.join(repo, '.claude', 'settings.json'), 'utf8'), JSON.stringify({ model: 'opus' }));
+    const settings = JSON.parse(readFileSync(path.join(repo, config.LOCAL_SETTINGS), 'utf8'));
     const stopCommands = settings.hooks.Stop.flatMap((g: { hooks: { command: string }[] }) => g.hooks.map((x) => x.command));
-    assert.deepEqual(stopCommands, ['echo mine', '"$CLAUDE_PROJECT_DIR"/.webtool/harness/stop-gate.sh']);
-    const script = path.join(repo, '.webtool', 'harness', 'stop-gate.sh');
+    assert.deepEqual(stopCommands, ['echo mine', '"$CLAUDE_PROJECT_DIR"/.claude/harness/stop-gate.sh']);
+    const script = path.join(repo, '.claude', 'harness', 'stop-gate.sh');
     assert.ok(statSync(script).mode & 0o100);
     const agent = JSON.parse(readFileSync(path.join(repo, config.AGENT_SETTINGS), 'utf8'));
     assert.equal(agent.hooks.Stop[0].hooks[0].command, `'${script}'`);
+    // Không file nào của quy trình hiện trong git status
+    assert.equal(sh(repo, 'status', '--porcelain', '--untracked-files=all'), '');
     // Tắt luật thì bỏ hook khỏi settings, hook của người dùng còn nguyên
     await config.saveHarness(repo, { ...h, rules: h.rules.map((r) => ({ ...r, enabled: false })) });
-    const after2 = JSON.parse(readFileSync(path.join(repo, '.claude', 'settings.json'), 'utf8'));
+    const after2 = JSON.parse(readFileSync(path.join(repo, config.LOCAL_SETTINGS), 'utf8'));
     assert.deepEqual(Object.keys(after2.hooks), ['Stop']);
     assert.equal(after2.hooks.Stop.length, 1);
     assert.equal(await config.agentSettingsPath(repo), path.join(repo, config.AGENT_SETTINGS));
   });
 
-  test('settings.json hỏng thì báo lỗi, không ghi đè', async () => {
-    const repo = makeRepo({ '.claude/settings.json': '{ hỏng' });
+  test('chỗ lưu cũ .webtool/: vẫn đọc được, lưu lại thì chuyển sang .claude/harness và dọn hook cũ', async () => {
+    const old = shared.defaultHarness({ test: 'true', lint: '' });
+    old.limits.maxAgents = 7;
+    const repo = makeRepo({
+      '.webtool/harness.json': JSON.stringify(old),
+      '.webtool/harness/stop-gate.sh': '#!/bin/sh\n',
+      '.webtool/.gitignore': 'usage.log\n',
+      '.claude/settings.json': JSON.stringify({
+        hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo mine' }, { type: 'command', command: '"$CLAUDE_PROJECT_DIR"/.webtool/harness/stop-gate.sh' }] }] },
+      }),
+    });
+    const { harness, saved } = await config.readHarness(repo);
+    assert.equal(saved, true);
+    assert.equal(harness.limits.maxAgents, 7);
+    await config.saveHarness(repo, harness);
+    assert.equal(existsSync(path.join(repo, '.webtool')), false);
+    const settings = JSON.parse(readFileSync(path.join(repo, '.claude', 'settings.json'), 'utf8'));
+    assert.deepEqual(settings.hooks.Stop[0].hooks, [{ type: 'command', command: 'echo mine' }]);
+    assert.equal((await config.readHarness(repo)).harness.limits.maxAgents, 7);
+  });
+
+  test('settings hỏng thì báo lỗi, không ghi gì', async () => {
+    const repo = makeRepo({ '.claude/settings.local.json': '{ hỏng' });
     await assert.rejects(config.saveHarness(repo, shared.defaultHarness()), /không phải JSON hợp lệ/);
-    assert.equal(readFileSync(path.join(repo, '.claude', 'settings.json'), 'utf8'), '{ hỏng');
+    assert.equal(readFileSync(path.join(repo, '.claude', 'settings.local.json'), 'utf8'), '{ hỏng');
+    assert.equal(existsSync(path.join(repo, config.HARNESS_FILE)), false);
   });
 });
 
 describe('AGT-07 script hook', () => {
   const run = (repo: string, file: string, input: object) =>
-    spawnSync('sh', [path.join(repo, '.webtool', 'harness', file)], {
+    spawnSync('sh', [path.join(repo, '.claude', 'harness', file)], {
       input: JSON.stringify(input),
       encoding: 'utf8',
       env: { ...process.env, CLAUDE_PROJECT_DIR: repo, TMPDIR: tmp, WEB_TOOL_AGENT_TOKEN: '' },
@@ -230,7 +257,7 @@ describe('AGT-07 Agent đi qua quy trình', () => {
     const h = shared.applyPreset(shared.defaultHarness({ test: 'test -f ok.txt', lint: '' }), 'fast');
     h.rules = h.rules.map((r) => (r.id === 'tests-green' ? { ...r, enabled: false } : r));
     h.limits.autoFixRetries = 1;
-    mkdirSync(path.join(repo, '.webtool'), { recursive: true });
+    mkdirSync(path.join(repo, '.claude', 'harness'), { recursive: true });
     writeFileSync(path.join(repo, config.HARNESS_FILE), JSON.stringify(h));
     const [rec] = await manager.giveTasks(repo, [{ taskId: 'H-2', model: 'haiku' }]);
     const pty = rec.ptyId!;

@@ -9,6 +9,7 @@ import { onGateReport, planGuard } from './parallel/manager.ts';
 import { intercept } from './parallel/split.ts';
 import {
   agentStateFor,
+  agentStateOf,
   applyAgentEvent,
   broadcast,
   clearAgentHistory,
@@ -380,7 +381,7 @@ export function createAgentHookRouter(): Router {
     }
     res.status(200).end();
   });
-  // Script cổng test của quy trình (.webtool/harness/stop-gate.sh) báo kết quả; thân là output test
+  // Script cổng test của quy trình (.claude/harness/stop-gate.sh) báo kết quả; thân là output test
   router.post('/gate', express.text({ limit: '2mb', type: '*/*' }), (req, res) => {
     const sessionId = isLoopbackHost(req) ? sessionIdForToken(req.get('x-web-tool-token') ?? '') : null;
     if (!sessionId) {
@@ -427,6 +428,13 @@ export function createAgentApiRouter(): Router {
   router.delete('/history/:session', (req, res) => {
     if (clearAgentHistory(req.params.session)) res.json({ ok: true });
     else res.status(404).json({ error: 'Không tìm thấy phiên terminal' });
+  });
+
+  // Trạng thái agent của một phiên (màn Xem trước theo dõi Claude đang sửa góp ý)
+  router.get('/state/:session', (req, res) => {
+    const agent = agentStateOf(req.params.session);
+    if (agent === undefined) res.status(404).json({ error: 'Không tìm thấy phiên terminal' });
+    else res.json({ agent });
   });
 
   router.get('/usage', handle(async () => ({ usage })));

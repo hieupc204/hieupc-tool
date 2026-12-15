@@ -69,6 +69,12 @@ export function agentStateFor(token: string, mark?: Partial<AgentState>): AgentS
   return null;
 }
 
+/** Trạng thái agent của một phiên terminal theo id phiên (undefined = không có phiên này) */
+export function agentStateOf(sessionId: string): AgentState | null | undefined {
+  const s = sessions.get(sessionId);
+  return s ? s.agent : undefined;
+}
+
 /** Phiên Claude Code đang chạy (chưa xong lượt) trong các tab terminal: id phiên Claude → trạng thái */
 export function runningClaudeSessions(): Map<string, AgentState['status']> {
   const out = new Map<string, AgentState['status']>();
@@ -624,6 +630,17 @@ export function writeToSession(id: string, data: string): boolean {
 
 /** Trạng thái agent (từ hook) của phiên, null = chưa có claude chạy hoặc phiên đã đóng */
 export const sessionAgent = (id: string): AgentState | null => sessions.get(id)?.agent ?? null;
+
+/** Tên tiến trình đang chạy ở tiền cảnh của pty (vd. zsh, claude, npm); null = không có phiên / không đọc được */
+export function sessionForeground(id: string): string | null {
+  const session = sessions.get(id);
+  if (!session) return null;
+  try {
+    return session.term.process || null;
+  } catch {
+    return null;
+  }
+}
 
 /** Các dòng cuối có chữ trên màn hình của phiên, bỏ khung trang trí của Claude Code */
 export function sessionTail(id: string, count: number): string[] {

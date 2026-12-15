@@ -178,6 +178,8 @@ export interface HookEvent {
   force?: boolean;
   /** Stop: Claude Code đang làm tiếp vì một hook Stop đã chặn trước đó */
   stop_hook_active?: boolean;
+  /** Stop (Claude Code mới): câu trả lời cuối của lượt, có trước khi transcript ghi xong */
+  last_assistant_message?: string;
 }
 
 /**

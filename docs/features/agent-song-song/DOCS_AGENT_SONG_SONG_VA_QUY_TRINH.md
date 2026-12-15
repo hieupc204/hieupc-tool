@@ -72,7 +72,7 @@ interface Harness {
 }
 ```
 
-Lưu ở repo: `docs/tasks/*.md` (task), `.webtool/harness.json` (bước, giới hạn, model mặc định), `.claude/settings.json` (hook). Trạng thái Agent đang chạy lưu ở máy người dùng, không commit.
+Lưu ở repo: `docs/tasks/*.md` (task), `.claude/harness/harness.json` (bước, giới hạn, model mặc định), `.claude/settings.local.json` (hook). Hai chỗ sau là file riêng của máy, không commit. Trạng thái Agent đang chạy lưu ở máy người dùng, không commit.
 
 ## 3. Nút chức năng ở panel phải
 
@@ -172,7 +172,7 @@ Ba kiểu chọn nhanh: **An toàn** (bảng trên), **Nhanh** (bước 2 tự �
 | Báo cho bạn khi Agent cần hỏi | Notification | Gửi sự kiện về Web Tool: chấm vàng trên tab, panel, âm báo |
 | Ghi lại token và thời gian đã dùng | SubagentStop | Ghi vào Log phiên, dùng cho Báo cáo token |
 
-Mỗi hook là một script trong `.webtool/harness/`, được khai báo trong `.claude/settings.json`. Bước "Bạn duyệt" do Web Tool giữ: Agent dừng ở trạng thái `wait` cho tới khi người dùng bấm duyệt, sau đó Web Tool gửi câu trả lời vào pty của Agent.
+Mỗi hook là một script trong `.claude/harness/`, được khai báo trong `.claude/settings.local.json`. Bước "Bạn duyệt" do Web Tool giữ: Agent dừng ở trạng thái `wait` cho tới khi người dùng bấm duyệt, sau đó Web Tool gửi câu trả lời vào pty của Agent.
 
 ### 8.4 Giới hạn
 Số Agent chạy cùng lúc (mặc định 4), số lần tự sửa khi test đỏ (2), thời gian tối đa mỗi task (30 phút), token tối đa mỗi task (300k). Vượt thời gian hoặc token thì dừng Agent, chuyển trạng thái Lỗi và báo người dùng.
@@ -200,15 +200,15 @@ Overlay 3 cột. Trái: danh sách file thay đổi, có ô "đã xem", loại (
 
 Ảnh: `anh/04…07`.
 
-- Thanh trên: địa chỉ dev server, nút tải lại, kích thước Điện thoại 390 / Tablet 820 / Desktop 1280, "So trước / sau", "Chọn phần tử nhờ sửa".
+- Thanh trên: địa chỉ dev server, nút tải lại, kích thước Điện thoại 390 / Tablet 820 / Desktop 1280, "Kiểm tra UI", "Chọn phần tử nhờ sửa".
 - Khung xem là iframe trỏ tới dev server của repo (hoặc của worktree Agent đang chọn), thu nhỏ cho vừa vùng hiển thị.
-- So trước / sau: hai khung cạnh nhau, "trước" là nhánh gốc, "sau" là nhánh Agent; phần tử thay đổi có viền đỏ.
+- Kiểm tra UI (trước gọi là So trước / sau): hai khung cạnh nhau, "Trước" là nhánh gốc hoặc link bản thiết kế, "Sau" là bản đang làm; "Khoanh chỗ khác" khoanh một vùng trên bản Trước và chỗ tương ứng trên bản Sau kèm ghi chú (khung đánh số trên cả hai, liệt kê ở cột phải), "Nhờ Claude sửa" (thanh Sau hoặc dưới danh sách ở cột phải) gửi danh sách đó cho Claude sửa.
 - Chọn phần tử: bấm một phần tử trong trang, hiện ô nhập yêu cầu kèm tên component và `file:dòng` (lấy từ source map / data attribute lúc dev), gửi cho Claude.
 - Cột phải: công tắc tự tải lại khi Claude sửa file, nhật ký "Claude vừa sửa", Console (cảnh báo, lỗi, có nút "Nhờ Claude sửa"), danh sách request mạng.
 
 ## 12. Kiến trúc gợi ý
 
-- Tiến trình nền (Node): quản lý pty (`node-pty`), git worktree, hàng chờ, đọc/ghi `.webtool/` và `docs/tasks/`, nhận sự kiện từ hook qua HTTP nội bộ.
+- Tiến trình nền (Node): quản lý pty (`node-pty`), git worktree, hàng chờ, đọc/ghi `.claude/harness/` và `docs/tasks/`, nhận sự kiện từ hook qua HTTP nội bộ.
 - Giao tiếp với UI qua WebSocket: sự kiện `agent.updated`, `agent.output`, `queue.updated`, `harness.updated`.
 - Lấy trạng thái Agent từ: output stream-json của `claude`, hook Notification / Stop, và `git status` của worktree cho `filesTouched`.
 - Tạo Agent: `git worktree add ../<repo>.wt/<ID> -b <branch>` → mở pty tại đó → `claude --model <id>` → gửi `/task <ID>`.
@@ -219,5 +219,5 @@ Overlay 3 cột. Trái: danh sách file thay đổi, có ô "đã xem", loại (
 - Layout 3 cột và mọi màn cũ không đổi; thanh tab chỉ có tab terminal.
 - Không có lỗi console khi mở từng overlay.
 - Đóng overlay bằng Esc, overlay con đóng trước overlay cha.
-- Mọi hành động ghi file (`docs/tasks`, `.claude/settings.json`, `.webtool/`) chỉ xảy ra sau khi người dùng bấm nút lưu / giao / gộp.
+- Mọi hành động ghi file (`docs/tasks`, `.claude/settings.local.json`, `.claude/harness/`) chỉ xảy ra sau khi người dùng bấm nút lưu / giao / gộp.
 - Hai Agent không bao giờ dùng chung một worktree.

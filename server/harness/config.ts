@@ -1,16 +1,26 @@
-import { access, chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { access, appendFile, chmod, mkdir, readdir, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { type Harness, normalizeHarness, ruleOn, type RuleId } from '../../shared/harness.ts';
 
-// Đọc / ghi cấu hình quy trình của một repo (.webtool/harness.json) và cài các script hook
-// (.webtool/harness/*.sh, khai báo trong .claude/settings.json). Chỉ ghi khi người dùng bấm lưu.
+// Đọc / ghi cấu hình quy trình của một repo (.claude/harness/harness.json) và cài các script hook
+// (.claude/harness/*.sh, khai báo trong .claude/settings.local.json). Chỉ ghi khi người dùng bấm lưu.
+// Cả thư mục là file riêng của máy: có .gitignore riêng, không vào git.
 
-export const HARNESS_FILE = path.join('.webtool', 'harness.json');
-export const SCRIPTS_DIR = path.join('.webtool', 'harness');
+const execFileAsync = promisify(execFile);
+
+export const SCRIPTS_DIR = path.join('.claude', 'harness');
+export const HARNESS_FILE = path.join(SCRIPTS_DIR, 'harness.json');
 /** File settings riêng truyền cho Agent bằng `claude --settings` (đường dẫn tuyệt đối tới script ở repo gốc) */
 export const AGENT_SETTINGS = path.join(SCRIPTS_DIR, 'agent-settings.json');
-/** Dấu nhận biết hook của quy trình trong settings.json, để thay đúng phần của mình */
-const MARK = '.webtool/harness/';
+/** Settings cá nhân của Claude Code: phiên chính đọc hook ở đây, không commit */
+export const LOCAL_SETTINGS = path.join('.claude', 'settings.local.json');
+/** Dấu nhận biết hook của quy trình trong settings, để thay đúng phần của mình */
+const MARK = '.claude/harness/';
+/** Chỗ lưu cũ (trước khi đổi tên): đọc được để chuyển sang, lưu lại thì dọn */
+const OLD_DIR = '.webtool';
+const OLD_MARK = '.webtool/harness/';
 
 const exists = (p: string) =>
   access(p).then(
@@ -42,12 +52,15 @@ export async function detectCommands(repo: string): Promise<{ test: string; lint
 /** Cấu hình quy trình của repo; chưa có file thì mặc định "An toàn" với lệnh tự dò */
 export async function readHarness(repo: string): Promise<{ harness: Harness; saved: boolean }> {
   const commands = await detectCommands(repo);
-  try {
-    const raw = JSON.parse(await readFile(path.join(repo, HARNESS_FILE), 'utf8'));
-    return { harness: normalizeHarness(raw, commands), saved: true };
-  } catch {
-    return { harness: normalizeHarness(null, commands), saved: false };
+  for (const file of [HARNESS_FILE, path.join(OLD_DIR, 'harness.json')]) {
+    try {
+      const raw = JSON.parse(await readFile(path.join(repo, file), 'utf8'));
+      return { harness: normalizeHarness(raw, commands), saved: true };
+    } catch {
+      // Chưa có ở chỗ này, thử chỗ cũ
+    }
   }
+  return { harness: normalizeHarness(null, commands), saved: false };
 }
 
 async function writeAtomic(file: string, text: string): Promise<void> {
@@ -112,7 +125,7 @@ allow="${path.join(root, SCRIPTS_DIR, 'allowed-hosts.txt')}"
 for host in $(printf '%s' "$cmd" | grep -Eo '(curl|wget|http|https)[^;&|]*' | grep -Eo 'https?://[^/:"'"'"' ]+' | sed 's#https\\{0,1\\}://##'); do
   case "$host" in localhost|127.0.0.1|0.0.0.0|::1) continue ;; esac
   if [ -f "$allow" ] && grep -qx "$host" "$allow"; then continue; fi
-  block "gọi mạng tới $host không có trong danh sách cho phép (.webtool/harness/allowed-hosts.txt)"
+  block "gọi mạng tới $host không có trong danh sách cho phép (.claude/harness/allowed-hosts.txt)"
 done
 exit 0
 `;
@@ -192,8 +205,8 @@ function logTokens(root: string): string {
 input=$(cat)
 sid=$(printf '%s' "$input" | jget session_id)
 tp=$(printf '%s' "$input" | jget transcript_path)
-mkdir -p ${shq(path.join(root, '.webtool'))} 2>/dev/null
-printf '%s\\t%s\\t%s\\t%s\\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "\${CLAUDE_PROJECT_DIR:-$PWD}" "$sid" "$tp" >> ${shq(path.join(root, '.webtool', 'usage.log'))}
+mkdir -p ${shq(path.join(root, SCRIPTS_DIR))} 2>/dev/null
+printf '%s\\t%s\\t%s\\t%s\\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "\${CLAUDE_PROJECT_DIR:-$PWD}" "$sid" "$tp" >> ${shq(path.join(root, SCRIPTS_DIR, 'usage.log'))}
 exit 0
 `;
 }
@@ -228,7 +241,7 @@ function withoutHarness(settings: Settings): Settings {
   for (const [event, groups] of Object.entries(settings.hooks ?? {})) {
     if (!Array.isArray(groups)) continue;
     const kept = groups
-      .map((g) => ({ ...g, hooks: (g.hooks ?? []).filter((x) => !(typeof x.command === 'string' && x.command.includes(MARK))) }))
+      .map((g) => ({ ...g, hooks: (g.hooks ?? []).filter((x) => !(typeof x.command === 'string' && (x.command.includes(MARK) || x.command.includes(OLD_MARK)))) }))
       .filter((g) => g.hooks.length > 0);
     if (kept.length > 0) hooks[event] = kept;
   }
@@ -247,12 +260,70 @@ function withHarness(settings: Settings, list: HookSpec[], commandOf: (s: HookSp
   return Object.keys(hooks).length > 0 ? { ...base, hooks } : base;
 }
 
+async function readSettings(file: string): Promise<Settings | null> {
+  try {
+    const parsed = JSON.parse(await readFile(file, 'utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw new Error(`${path.relative(path.dirname(path.dirname(file)), file)} không phải JSON hợp lệ, chưa ghi được hook: ${(err as Error).message}`);
+  }
+}
+
+/** settings.local.json chưa bị git bỏ qua thì thêm vào .git/info/exclude (chỉ máy này, không đổi .gitignore của repo) */
+async function excludeLocal(repo: string): Promise<void> {
+  try {
+    await execFileAsync('git', ['check-ignore', '-q', LOCAL_SETTINGS], { cwd: repo, timeout: 5000 });
+    return;
+  } catch {
+    // Chưa bị bỏ qua (hoặc không phải repo git)
+  }
+  try {
+    const rel = (await execFileAsync('git', ['rev-parse', '--git-path', 'info/exclude'], { cwd: repo, timeout: 5000 })).stdout.trim();
+    const file = path.resolve(repo, rel);
+    await mkdir(path.dirname(file), { recursive: true });
+    await appendFile(file, `\n# Claude Code: settings cá nhân\n/${LOCAL_SETTINGS.split(path.sep).join('/')}\n`);
+  } catch {
+    // Không phải repo git: không có gì để bỏ qua
+  }
+}
+
+/** Dọn chỗ lưu cũ (.webtool/): hook trong .claude/settings.json và file quy trình; góp ý khoanh vùng giữ nguyên */
+async function removeOld(repo: string, written: string[]): Promise<void> {
+  const shared = path.join(repo, '.claude', 'settings.json');
+  const settings = await readSettings(shared);
+  if (settings) {
+    const next = withoutHarness(settings);
+    if (JSON.stringify(next) !== JSON.stringify(settings)) {
+      await writeAtomic(shared, `${JSON.stringify(next, null, 2)}\n`);
+      written.push(path.join('.claude', 'settings.json'));
+    }
+  }
+  const old = path.join(repo, OLD_DIR);
+  for (const name of ['harness', 'harness.json', 'usage.log', '.gitignore']) await rm(path.join(old, name), { recursive: true, force: true });
+  try {
+    if ((await readdir(old)).length === 0) await rmdir(old);
+  } catch {
+    // Không có thư mục cũ
+  }
+}
+
 /**
- * Lưu quy trình: ghi .webtool/harness.json, script của các luật đang bật, settings cho Agent,
- * và khai báo hook trong .claude/settings.json (chỉ thay phần của quy trình, hook khác giữ nguyên).
+ * Lưu quy trình: ghi .claude/harness/ (cấu hình, script của các luật đang bật, settings cho Agent)
+ * và khai báo hook trong .claude/settings.local.json (chỉ thay phần của quy trình, hook khác giữ nguyên).
  */
 export async function saveHarness(repo: string, h: Harness): Promise<string[]> {
+  // Đọc trước để settings hỏng thì báo lỗi khi chưa ghi gì
+  const localPath = path.join(repo, LOCAL_SETTINGS);
+  const local = (await readSettings(localPath)) ?? {};
+  await readSettings(path.join(repo, '.claude', 'settings.json'));
+
   const written: string[] = [];
+  // Cả thư mục là file riêng của máy (đường dẫn tuyệt đối, log): không vào git
+  const ignore = path.join(repo, SCRIPTS_DIR, '.gitignore');
+  await writeAtomic(ignore, '# Quy trình Agent: file riêng của máy, không commit\n*\n');
+  written.push(path.join(SCRIPTS_DIR, '.gitignore'));
+
   const { preset: _p, ...stored } = h;
   await writeAtomic(path.join(repo, HARNESS_FILE), `${JSON.stringify({ preset: h.preset, ...stored }, null, 2)}\n`);
   written.push(HARNESS_FILE);
@@ -265,37 +336,26 @@ export async function saveHarness(repo: string, h: Harness): Promise<string[]> {
     written.push(path.join(SCRIPTS_DIR, s.file));
   }
 
-  // Agent chạy trong worktree: trỏ thẳng tới script ở repo gốc, không phụ thuộc file đã commit hay chưa
+  // Agent chạy trong worktree (không có thư mục này): trỏ thẳng tới script ở repo gốc
   const agentSettings = withHarness({}, on, (s) => shq(path.join(repo, SCRIPTS_DIR, s.file)));
   await writeAtomic(path.join(repo, AGENT_SETTINGS), `${JSON.stringify(agentSettings, null, 2)}\n`);
   written.push(AGENT_SETTINGS);
-  // settings cho Agent chứa đường dẫn của máy này, log token là dữ liệu chạy: không đưa vào git
-  const ignore = path.join(repo, '.webtool', '.gitignore');
-  if (!(await exists(ignore))) {
-    await writeAtomic(ignore, '# Web Tool: file riêng của máy, không commit\nharness/agent-settings.json\nusage.log\n');
-    written.push(path.join('.webtool', '.gitignore'));
-  }
 
-  const settingsPath = path.join(repo, '.claude', 'settings.json');
-  let settings: Settings = {};
-  try {
-    const parsed = JSON.parse(await readFile(settingsPath, 'utf8'));
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) settings = parsed;
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-      throw new Error(`.claude/settings.json không phải JSON hợp lệ, chưa ghi được hook: ${(err as Error).message}`);
-    }
-  }
-  const next = withHarness(settings, on, (s) => `"$CLAUDE_PROJECT_DIR"/${MARK}${s.file}`);
-  await writeAtomic(settingsPath, `${JSON.stringify(next, null, 2)}\n`);
-  written.push(path.join('.claude', 'settings.json'));
+  await excludeLocal(repo);
+  const next = withHarness(local, on, (s) => `"$CLAUDE_PROJECT_DIR"/${MARK}${s.file}`);
+  await writeAtomic(localPath, `${JSON.stringify(next, null, 2)}\n`);
+  written.push(LOCAL_SETTINGS);
+
+  await removeOld(repo, written);
   return written;
 }
 
 /** Đường dẫn settings cho Agent nếu repo đã lưu quy trình */
 export async function agentSettingsPath(repo: string): Promise<string | null> {
-  const file = path.join(repo, AGENT_SETTINGS);
-  return (await exists(file)) ? file : null;
+  for (const file of [path.join(repo, AGENT_SETTINGS), path.join(repo, OLD_DIR, 'harness', 'agent-settings.json')]) {
+    if (await exists(file)) return file;
+  }
+  return null;
 }
 
 /** Nội dung script sẽ sinh (để test) */

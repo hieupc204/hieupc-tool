@@ -5,7 +5,7 @@ import { request } from '../repos.ts';
 
 export interface HarnessInfo {
   harness: Harness;
-  /** Repo đã có .webtool/harness.json chưa */
+  /** Repo đã có .claude/harness/harness.json chưa */
   saved: boolean;
   files: string[];
   /** Lệnh test / lint tự dò từ repo */

@@ -1,6 +1,7 @@
 // Script Web Tool chèn vào trang xem trước (AGT-12). Chạy trong trang của dev server, nói chuyện với Web Tool qua postMessage:
 // gửi ra console (cảnh báo, lỗi), request mạng, phần tử được chọn (component + file:dòng lấy từ source map);
-// nhận vào: bật/tắt chế độ chọn phần tử, chụp danh sách phần tử để so trước/sau, tô viền phần tử khác.
+// nhận vào: bật/tắt chế độ chọn phần tử, vẽ khung chỗ khác khi Kiểm tra UI,
+// tìm component trong vùng khoanh và chụp ảnh vùng (góp ý khoanh vùng).
 // JS thuần, không qua bước biên dịch nào. Node (test) chỉ lấy các hàm thuần qua globalThis.__webtoolPreviewTest.
 (function () {
   'use strict';
@@ -91,6 +92,8 @@
   if (window.parent === window) return;
 
   var root = '';
+  /** Origin của proxy (nơi tải script này): trang thiết kế có <base> trỏ nơi khác nên không dùng đường dẫn /… */
+  var SELF = document.currentScript && document.currentScript.src ? new URL(document.currentScript.src).origin : '';
   function post(msg) {
     msg.source = 'webtool-preview';
     try {
@@ -393,64 +396,193 @@
   }, true);
   document.addEventListener('keydown', onKey, true);
 
-  // ---- So trước / sau: chụp danh sách phần tử có chữ, tô viền phần tử khác ----
+  // ---- Khoanh vùng góp ý (AGT-13): vị trí cuộn, component trong vùng, chụp ảnh vùng ----
 
-  function pathOf(el) {
-    var parts = [];
-    for (var n = el; n && n !== document.body && n.parentElement; n = n.parentElement) {
-      var i = 0;
-      for (var s = n; (s = s.previousElementSibling); ) if (s.tagName === n.tagName) i++;
-      parts.unshift(n.tagName.toLowerCase() + ':' + i);
-    }
-    return parts.join('/');
+  var scrollQueued = false;
+  function postScroll() {
+    scrollQueued = false;
+    post({ type: 'scroll', x: Math.round(window.scrollX), y: Math.round(window.scrollY) });
   }
-  function snapshot() {
-    var out = [];
-    var all = document.body ? document.body.querySelectorAll('*') : [];
-    for (var i = 0; i < all.length && out.length < 3000; i++) {
-      var el = all[i];
-      if (el === box || el === tip || /^(SCRIPT|STYLE|NOSCRIPT)$/.test(el.tagName)) continue;
-      var own = '';
-      for (var c = el.firstChild; c; c = c.nextSibling) if (c.nodeType === 3) own += c.nodeValue;
-      own = own.trim().replace(/\s+/g, ' ').slice(0, 80);
-      var r = el.getBoundingClientRect();
-      if (!r.width && !r.height) continue;
-      out.push({ path: pathOf(el), text: own, w: Math.round(r.width), h: Math.round(r.height), cls: (el.getAttribute('class') || '').slice(0, 80) });
-    }
-    return out;
-  }
+  window.addEventListener(
+    'scroll',
+    function () {
+      if (scrollQueued) return;
+      scrollQueued = true;
+      requestAnimationFrame(postScroll);
+    },
+    { passive: true },
+  );
+
+  // ---- Kiểm tra UI: khung đánh số chỗ khác người dùng đã khoanh ----
+
   var marks = [];
-  function mark(paths) {
+  function ownOverlay(el) {
+    return el === box || el === tip || marks.indexOf(el) >= 0;
+  }
+  /** Vẽ khung đánh số lên trang (nằm theo trang, cuộn theo nội dung); mảng rỗng là xoá */
+  function drawMarks(list) {
     marks.forEach(function (m) {
       if (m.parentNode) m.parentNode.removeChild(m);
     });
     marks = [];
-    var want = {};
-    paths.forEach(function (p) {
-      want[p] = true;
-    });
-    var all = document.body ? document.body.querySelectorAll('*') : [];
-    for (var i = 0; i < all.length; i++) {
-      if (!want[pathOf(all[i])]) continue;
-      var r = all[i].getBoundingClientRect();
+    (list || []).forEach(function (d) {
+      var color = '#7c5cff';
       var m = document.createElement('div');
-      m.style.cssText = 'position:absolute;z-index:2147483645;pointer-events:none;border:2px solid #f2555a;border-radius:3px;';
-      m.style.left = r.left + scrollX - 2 + 'px';
-      m.style.top = r.top + scrollY - 2 + 'px';
-      m.style.width = r.width + 4 + 'px';
-      m.style.height = r.height + 4 + 'px';
+      m.style.cssText =
+        'position:absolute;z-index:2147483645;pointer-events:none;box-sizing:border-box;border:2px solid ' + color + ';border-radius:3px;' +
+        (d.on ? 'box-shadow:0 0 0 4px ' + color + '55;background:' + color + '22;' : '');
+      m.style.left = Number(d.x) - 3 + 'px';
+      m.style.top = Number(d.y) - 3 + 'px';
+      m.style.width = Number(d.w) + 6 + 'px';
+      m.style.height = Number(d.h) + 6 + 'px';
+      var tag = document.createElement('span');
+      tag.textContent = String(d.n);
+      tag.style.cssText =
+        'position:absolute;left:-2px;top:-16px;min-width:14px;height:14px;padding:0 3px;border-radius:7px;background:' + color +
+        ';color:#fff;font:700 10px/14px system-ui,sans-serif;text-align:center;';
+      m.appendChild(tag);
       document.documentElement.appendChild(m);
       marks.push(m);
+    });
+  }
+  /** Mô tả ngắn một phần tử HTML: select#UrlType.form-select[name=UrlType] "Landing Page" */
+  function describe(el) {
+    var s = el.tagName.toLowerCase();
+    if (el.id) s += '#' + el.id;
+    var cls = (el.getAttribute('class') || '').trim().split(/\s+/).filter(Boolean).slice(0, 3);
+    if (cls.length) s += '.' + cls.join('.');
+    var name = el.getAttribute('name');
+    if (name) s += '[name=' + name + ']';
+    if (el.disabled) s += '[disabled]';
+    var t = el.tagName === 'SELECT' && el.selectedOptions && el.selectedOptions[0] ? el.selectedOptions[0].text : labelOf(el);
+    t = String(t || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    return t ? s + ' "' + t + '"' : s;
+  }
+  var CONTROL = /^(INPUT|SELECT|TEXTAREA|BUTTON|A|LABEL|IMG|TABLE)$/;
+
+  /** Component (kèm file:dòng) và phần tử HTML trong vùng; vùng theo px của trang (đã cộng phần cuộn) */
+  function region(r) {
+    var vx = r.x - window.scrollX;
+    var vy = r.y - window.scrollY;
+    var all = document.body ? document.body.querySelectorAll('*') : [];
+    var inside = [];
+    var enclosing = null;
+    var enclosingArea = Infinity;
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (ownOverlay(el) || /^(SCRIPT|STYLE|NOSCRIPT|svg|path)$/i.test(el.tagName)) continue;
+      var q = el.getBoundingClientRect();
+      if (!q.width || !q.height) continue;
+      var ix = Math.min(q.right, vx + r.w) - Math.max(q.left, vx);
+      var iy = Math.min(q.bottom, vy + r.h) - Math.max(q.top, vy);
+      if (ix <= 0 || iy <= 0) continue;
+      var area = q.width * q.height;
+      if (q.left <= vx && q.top <= vy && q.right >= vx + r.w && q.bottom >= vy + r.h) {
+        if (area < enclosingArea) {
+          enclosing = el;
+          enclosingArea = area;
+        }
+      } else if (ix * iy >= area * 0.6) inside.push({ el: el, area: area });
     }
+    // Phần tử nhỏ nhất bao trọn vùng trước, rồi các phần tử lớn nằm trong vùng
+    inside.sort(function (a, b) {
+      return b.area - a.area;
+    });
+    var els = (enclosing ? [enclosing] : []).concat(
+      inside.slice(0, 40).map(function (x) {
+        return x.el;
+      }),
+    );
+    return Promise.all(
+      els.map(function (el) {
+        return sourceOf(el).catch(function () {
+          return null;
+        });
+      }),
+    ).then(function (srcs) {
+      // Phần tử HTML: control / phần tử có id trước, bỏ trùng; giúp Claude tìm đúng chỗ trong view khi trang không phải React
+      var dom = [];
+      var seenDom = {};
+      var ranked = els.filter(function (el) {
+        return CONTROL.test(el.tagName) || el.id;
+      });
+      ranked.concat(enclosing ? [enclosing] : []).forEach(function (el) {
+        if (dom.length >= 5) return;
+        var d = describe(el);
+        if (seenDom[d]) return;
+        seenDom[d] = true;
+        dom.push(d);
+      });
+      var seen = {};
+      var out = [];
+      srcs.forEach(function (src) {
+        if (!src || (!src.component && !src.file) || out.length >= 6) return;
+        var where = src.file ? src.file + (src.line ? ':' + src.line : '') : '';
+        var key = src.component || where;
+        if (seen[key]) return;
+        seen[key] = true;
+        out.push(src.component && where ? src.component + ' · ' + where : src.component || where);
+      });
+      return { els: out, dom: dom };
+    });
+  }
+
+  var shotLib = null;
+  function loadShotLib() {
+    if (!shotLib)
+      shotLib = new Promise(function (resolve, reject) {
+        if (window.html2canvas) return resolve(window.html2canvas);
+        var s = document.createElement('script');
+        s.src = SELF + '/__webtool_preview_h2c.js';
+        s.onload = function () {
+          window.html2canvas ? resolve(window.html2canvas) : reject(new Error('Không tải được html2canvas'));
+        };
+        s.onerror = function () {
+          shotLib = null;
+          reject(new Error('Không tải được html2canvas'));
+        };
+        document.head.appendChild(s);
+      });
+    return shotLib;
+  }
+  /** Ảnh PNG (data URL) của vùng; null nếu không chụp được */
+  function shot(r) {
+    return loadShotLib()
+      .then(function (h2c) {
+        return h2c(document.documentElement, {
+          x: r.x,
+          y: r.y,
+          width: r.w,
+          height: r.h,
+          scale: 1,
+          logging: false,
+          useCORS: true,
+          ignoreElements: ownOverlay,
+        });
+      })
+      .then(function (canvas) {
+        return canvas.toDataURL('image/png');
+      })
+      .catch(function () {
+        return null;
+      });
   }
 
   window.addEventListener('message', function (e) {
     if (e.source !== window.parent || !e.data || e.data.source !== 'webtool') return;
     var d = e.data;
-    if (d.type === 'init') root = String(d.root || '');
-    else if (d.type === 'pick') setPicking(Boolean(d.on));
-    else if (d.type === 'snapshot') post({ type: 'snapshot', id: d.id, items: snapshot() });
-    else if (d.type === 'mark') mark(d.paths || []);
+    if (d.type === 'init') {
+      root = String(d.root || '');
+      postScroll();
+    } else if (d.type === 'pick') setPicking(Boolean(d.on));
+    else if (d.type === 'scrollTo') window.scrollTo({ top: Math.max(0, Number(d.y) || 0), behavior: 'smooth' });
+    else if (d.type === 'marks') drawMarks(d.list);
+    else if (d.type === 'region' || d.type === 'shot') {
+      var r = { x: Number(d.x) || 0, y: Number(d.y) || 0, w: Number(d.w) || 0, h: Number(d.h) || 0 };
+      (d.type === 'region' ? region(r) : shot(r)).then(function (data) {
+        post({ type: 'reply', id: d.id, data: data });
+      });
+    }
   });
   post({ type: 'hello', url: location.pathname + location.search });
 })();

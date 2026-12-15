@@ -4,7 +4,8 @@ import type { HookEvent } from '../agentState.ts';
 import { askClaude } from '../parallel/ask.ts';
 import { ParallelError } from '../parallel/manager.ts';
 import { onAgentChange } from '../terminal.ts';
-import { COMMON_PORTS, probe, proxyFor, validTarget } from './proxy.ts';
+import { askCompare, clearFixed, deleteAnnotation, followUpAnnotation, listAnnotations, resetAnnotation, saveAnnotation, sendAnnotations } from './annotations.ts';
+import { COMMON_PORTS, designProxyFor, probe, proxyFor, remoteUrl, validTarget } from './proxy.ts';
 
 // API màn Xem trước (AGT-12): dò dev server, mở proxy, nhật ký "Claude vừa sửa", gửi yêu cầu sửa cho Claude.
 
@@ -89,6 +90,16 @@ export function createPreviewRouter(): Router {
     }),
   );
 
+  // Kiểm tra UI: mở (hoặc dùng lại) proxy cho link bản thiết kế ngoài máy, để chèn script đọc chữ / tô chỗ khác
+  router.post(
+    '/design-proxy',
+    handle(async (req, res) => {
+      const url = remoteUrl(req.body?.url);
+      if (!url) throw new ParallelError(400, 'Link bản thiết kế không hợp lệ (http / https, không phải máy này hay mạng nội bộ)');
+      res.json({ proxyPort: await designProxyFor(url) });
+    }),
+  );
+
   router.get(
     '/edits',
     handle(async (req, res) => {
@@ -112,6 +123,67 @@ export function createPreviewRouter(): Router {
       if (!session || !text) throw new ParallelError(400, 'Thiếu phiên hoặc nội dung');
       await askClaude(session, text.slice(0, 6000));
       res.json({ ok: true });
+    }),
+  );
+
+  // Góp ý khoanh vùng (AGT-13): theo repo + route của trang đang xem
+  router.get(
+    '/annotations',
+    handle(async (req, res) => {
+      res.json({ items: await listAnnotations(req.query.root, req.query.route) });
+    }),
+  );
+  router.post(
+    '/annotations',
+    handle(async (req, res) => {
+      const b = req.body ?? {};
+      res.json({ items: await saveAnnotation(b.root, b.route, b.annotation, b.shot) });
+    }),
+  );
+  router.post(
+    '/annotations/delete',
+    handle(async (req, res) => {
+      const b = req.body ?? {};
+      res.json({ items: await deleteAnnotation(b.root, b.route, b.id) });
+    }),
+  );
+  router.post(
+    '/annotations/send',
+    handle(async (req, res) => {
+      const b = req.body ?? {};
+      const r = await sendAnnotations(b.root, b.route, { session: b.session, target: b.target, viewport: b.viewport });
+      res.json({ sent: r.sent, started: r.started, items: r.list });
+    }),
+  );
+  router.post(
+    '/annotations/follow-up',
+    handle(async (req, res) => {
+      const b = req.body ?? {};
+      res.json({ items: await followUpAnnotation(b.root, b.route, b.id, b.text, b.shot) });
+    }),
+  );
+  router.post(
+    '/annotations/clear-fixed',
+    handle(async (req, res) => {
+      const b = req.body ?? {};
+      res.json({ items: await clearFixed(b.root, b.route) });
+    }),
+  );
+  router.post(
+    '/annotations/reset',
+    handle(async (req, res) => {
+      const b = req.body ?? {};
+      res.json({ items: await resetAnnotation(b.root, b.route, b.id) });
+    }),
+  );
+
+  // Kiểm tra UI: nhờ Claude so trang đang làm với bản Trước (bản thiết kế / nhánh gốc), kèm các chỗ khác đã đánh dấu
+  router.post(
+    '/annotations/compare',
+    handle(async (req, res) => {
+      const b = req.body ?? {};
+      const r = await askCompare(b.root, b);
+      res.json({ sent: r.sent, started: r.started, items: r.list });
     }),
   );
 

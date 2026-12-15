@@ -1,5 +1,5 @@
 // Quy trình (harness) mọi Agent đi qua (mục 8 tài liệu Agent song song). Dùng cả server lẫn giao diện.
-// Lưu ở repo người dùng: .webtool/harness.json. Chữ trên giao diện dùng lời thường, thuật ngữ ghi nhỏ.
+// Lưu ở repo người dùng: .claude/harness/harness.json (không vào git). Chữ trên giao diện dùng lời thường, thuật ngữ ghi nhỏ.
 
 import type { ModelChoice } from './models.ts';
 
@@ -128,7 +128,7 @@ export const PRESETS: { id: PresetId; title: string; tag: string; hint: string }
   },
 ];
 
-/** File script của từng luật trong .webtool/harness/ */
+/** File script của từng luật trong .claude/harness/ */
 export const RULE_FILES: Record<RuleId, string> = {
   'protect-files': 'protect-files.sh',
   'guard-bash': 'guard-bash.sh',
@@ -140,8 +140,8 @@ export const RULE_FILES: Record<RuleId, string> = {
 
 /** Danh sách file sẽ ghi vào repo khi lưu (mục "Dành cho dev"), đường dẫn kiểu POSIX */
 export function plannedFiles(h: Harness): string[] {
-  const on = RULES.filter((r) => ruleOn(h, r.id)).map((r) => `.webtool/harness/${RULE_FILES[r.id]}`);
-  return ['.webtool/harness.json', ...on, '.webtool/harness/agent-settings.json', '.webtool/.gitignore', '.claude/settings.json'];
+  const on = RULES.filter((r) => ruleOn(h, r.id)).map((r) => `.claude/harness/${RULE_FILES[r.id]}`);
+  return ['.claude/harness/harness.json', ...on, '.claude/harness/agent-settings.json', '.claude/harness/.gitignore', '.claude/settings.local.json'];
 }
 
 const stage = (id: StageId, gate: GateType, enabled = true): HarnessStage => ({ id, gate, enabled });

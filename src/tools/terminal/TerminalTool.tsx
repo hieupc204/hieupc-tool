@@ -707,6 +707,10 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
   const activeAgent = activeSession?.agentId ? (parallel.agents.find((a) => a.id === activeSession.agentId) ?? null) : null;
   /** Phiên chính của repo: tab đầu tiên ở repo này không phải tab Agent */
   const mainSession = sessions.find((s) => !s.agentId && s.cwd && repoOfPath(s.cwd) === currentRepo);
+  /** Tab thường ở repo này đang chạy claude: nơi nhận góp ý từ Xem trước (không có thì dùng phiên chính, server tự mở claude) */
+  const claudeTab =
+    (activeSession && !activeSession.agentId && activeSession.agent && repoOfPath(activeSession.cwd) === currentRepo ? activeSession : null) ??
+    sessions.find((s) => !s.agentId && s.agent && s.cwd && repoOfPath(s.cwd) === currentRepo);
   /** Thư mục Xem trước theo: worktree của Agent đang xem, không thì repo */
   const previewRoot = activeAgent?.worktree ?? currentRepo ?? null;
 
@@ -1124,6 +1128,13 @@ export function TerminalTool({ active, navSlot, footSlot, sidebarOpen, onSidebar
           root={previewRoot}
           title={activeAgent ? activeAgent.taskId : (repos.find((r) => r.path === currentRepo)?.name ?? previewRoot)}
           sessionId={activeSession?.serverId ?? null}
+          targets={[
+            { key: 'main', label: 'Phiên chính', session: (claudeTab ?? mainSession)?.serverId ?? null },
+            ...parallel.agents
+              .filter((a) => a.phase === 'live' && a.ptyId)
+              .map((a) => ({ key: a.id, label: `Agent ${a.taskId}`, session: a.ptyId })),
+          ]}
+          defaultTarget={activeAgent?.phase === 'live' && activeAgent.ptyId ? activeAgent.id : 'main'}
           onClose={() => setPreviewOpen(false)}
         />
       )}

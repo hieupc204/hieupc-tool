@@ -273,8 +273,8 @@ export function HarnessView({ repo, repoName, onClose }: Props) {
                   ))}
                 </ul>
                 <p className="hn-note">
-                  Hook khai trong <code>.claude/settings.json</code> nên chạy cả khi bạn tự mở <code>claude</code> trong repo. Hook khác của
-                  bạn giữ nguyên.
+                  Các file này chỉ ở máy bạn, không vào git. Hook khai trong <code>.claude/settings.local.json</code> nên chạy cả khi bạn tự
+                  mở <code>claude</code> trong repo. Hook khác của bạn giữ nguyên.
                 </p>
                 <label className="hn-field">
                   Lệnh test

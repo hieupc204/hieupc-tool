@@ -34,6 +34,8 @@ app.use(AGENT_HOOK_PATH, createAgentHookRouter());
 app.use('/api', apiGuard);
 // Tải PRD lên (base64) cần giới hạn lớn hơn mặc định
 app.use('/api/parallel/prd/split', express.json({ limit: '40mb' }));
+// Góp ý khoanh vùng kèm ảnh chụp vùng (PNG base64)
+app.use('/api/preview/annotations', express.json({ limit: '12mb' }));
 app.use('/api', express.json());
 
 app.get('/api/health', (_req, res) => {

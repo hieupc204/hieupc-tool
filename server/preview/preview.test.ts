@@ -7,7 +7,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { after, before, describe, test } from 'node:test';
-import { closeProxies, CLIENT_PATH, injectScript, originAllowed, proxyFor, validTarget, blockPort } from './proxy.ts';
+import { closeProxies, CLIENT_PATH, designProxyFor, injectRemote, injectScript, originAllowed, proxyFor, remoteIO, remoteUrl, validTarget, blockPort } from './proxy.ts';
+import { diffLine } from '../../shared/uiDiff.ts';
 import { editsUnder, recordEdit } from './router.ts';
 
 // Unit test màn Xem trước (AGT-12). Chạy: npm test. Dev server là một server http giả trong test.
@@ -177,5 +178,50 @@ describe('AGT-12 nhật ký Claude vừa sửa', () => {
     assert.equal(mine.at(-1)?.file, '/repo/src/a.ts');
     assert.equal(editsUnder('/repo', mine.at(-1)!.id).length, 0, 'chỉ lấy lần mới hơn');
     assert.equal(editsUnder('/rep').length, 0, 'không khớp tiền tố tên thư mục');
+  });
+});
+
+describe('Kiểm tra UI', () => {
+  test('chỗ người dùng tự khoanh: dòng gửi Claude có ghi chú và vùng trên hai bản, bên chưa khoanh để trống', () => {
+    assert.equal(
+      diffLine({ n: 3, text: 'Thiếu nút Xuất Excel', a: { x: 900, y: 60, w: 100, h: 32 } }),
+      'K3 "Thiếu nút Xuất Excel" · Trước x=900 y=60 100×32 · Đang làm —',
+    );
+  });
+
+  test('link bản thiết kế: chỉ http(s) ngoài máy, không localhost / mạng nội bộ', () => {
+    assert.ok(remoteUrl('https://min-t-design.github.io/fptcms/FPT%20CMS%20Admin.dc.html#module=urls'));
+    for (const bad of ['http://localhost:3000', 'http://127.0.0.1/', 'http://10.0.0.5/', 'http://192.168.1.2/', 'http://[::1]/', 'file:///etc/passwd', 'https://a:b@x.com/', 'javascript:1', 'http://router.local/']) {
+      assert.equal(remoteUrl(bad), null, bad);
+    }
+  });
+
+  test('chèn script (đường dẫn tuyệt đối về proxy) rồi <base> trỏ về nơi gốc; trang có <base> sẵn thì giữ', () => {
+    const out = injectRemote('<!doctype html><html><head><title>t</title></head></html>', 'https://x.io/a/b.html?q=1&r=2', 4321);
+    assert.match(out, /<head><script src="http:\/\/localhost:4321\/__webtool_preview\.js"><\/script><base href="https:\/\/x\.io\/a\/b\.html\?q=1&amp;r=2"><title>/);
+    const kept = injectRemote('<html><head><base href="/x/"></head></html>', 'https://x.io/', 1);
+    assert.equal((kept.match(/<base /g) ?? []).length, 1);
+  });
+
+  test('proxy bản thiết kế: chỉ trả đúng trang đó (đã chèn script), đường dẫn khác 404, chặn Host lạ', async () => {
+    const asked: string[] = [];
+    const real = remoteIO.fetch;
+    remoteIO.fetch = async (url) => {
+      asked.push(url);
+      return new Response('<html><head></head><body>thiết kế</body></html>', { headers: { 'content-type': 'text/html' } });
+    };
+    try {
+      const port = await designProxyFor(remoteUrl('https://x.io/d.html#module=urls')!);
+      assert.equal(await designProxyFor(remoteUrl('https://x.io/d.html#khac')!), port, 'dùng lại theo link, bỏ phần #');
+      const page = await get(port, '/');
+      assert.equal(page.status, 200);
+      assert.match(page.body, /__webtool_preview\.js"><\/script><base href="https:\/\/x\.io\/d\.html">/);
+      assert.deepEqual(asked, ['https://x.io/d.html']);
+      assert.equal((await get(port, CLIENT_PATH)).status, 200);
+      assert.equal((await get(port, '/api/repos')).status, 404);
+      assert.equal((await get(port, '/', { host: 'evil.com' })).status, 403);
+    } finally {
+      remoteIO.fetch = real;
+    }
   });
 });
