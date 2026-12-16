@@ -27,7 +27,7 @@ Bộ công cụ chạy trên web để phát triển phần mềm trên chính m
 ## Quy tắc
 - Đọc @docs/01_ARCHITECTURE.md và @docs/02_CODING_CONVENTIONS.md trước khi sửa code
 - Component dạng function + hooks; gọi API qua file `api.ts`/`repos.ts`/`review.ts` của từng màn, không fetch rải rác trong component
-- Server chỉ nghe loopback; mọi route `/api` đi qua `apiGuard` (`server/security.ts`), không nới điều kiện này
+- Server chỉ nghe loopback; mọi route `/api` đi qua `apiGuard` (`server/security.ts`), không nới điều kiện này (ngoại lệ duy nhất: Truy cập từ xa có JWT Cloudflare Access, `server/remoteAccess.ts`)
 - Gọi git/lệnh ngoài bằng `execFile` với mảng tham số, không ghép chuỗi qua shell
 - Chữ trên giao diện và comment viết tiếng Việt
 - Không commit `.env`, `data/`, `dist/`

@@ -15,7 +15,8 @@ import { createReposRouter } from './repos.ts';
 import { createReviewRouter } from './review.ts';
 import { createSessionLogRouter, warmSessionLog } from './sessionLog.ts';
 import { createStdRouter } from './std/router.ts';
-import { apiGuard } from './security.ts';
+import { createRemoteAccessRouter, remoteAccess } from './remoteAccess.ts';
+import { apiGuard, isLoopbackHost } from './security.ts';
 import { AGENT_HOOK_PATH, attachTerminal } from './terminal.ts';
 import { createPricingRouter, loadPrices } from './pricing.ts';
 import { createUsageRouter, seenModels, startTokenUsageScanner } from './tokenUsage.ts';
@@ -57,6 +58,8 @@ app.use('/api/parallel', createParallelRouter());
 app.use('/api/harness', createHarnessRouter());
 app.use('/api/preview', createPreviewRouter());
 app.use('/api/claude-data', createClaudeDataRouter());
+// apiGuard đã chạy trước: Host loopback nghĩa là đang mở trên chính máy này
+app.use('/api/remote-access', createRemoteAccessRouter(remoteAccess, isLoopbackHost));
 app.use('/api', createStdRouter());
 warmSessionLog();
 

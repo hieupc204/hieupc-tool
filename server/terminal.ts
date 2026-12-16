@@ -21,7 +21,7 @@ import {
   type TurnRecord,
 } from './agentState.ts';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { isTrustedOrigin } from './security.ts';
+import { isTrustedUpgrade } from './security.ts';
 
 /** Thư mục chứa lệnh wt-plan / wt-step, thêm vào PATH của shell */
 const BIN_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'bin');
@@ -682,11 +682,13 @@ export function attachTerminal(server: Server): void {
       socket.destroy();
       return;
     }
-    if (!isTrustedOrigin(req)) {
-      socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
-      socket.destroy();
-      return;
-    }
-    wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+    void isTrustedUpgrade(req).then((ok) => {
+      if (!ok) {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+    });
   });
 }

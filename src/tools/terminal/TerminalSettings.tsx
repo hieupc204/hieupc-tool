@@ -1,4 +1,5 @@
 import { PriceSettings } from './PriceSettings.tsx';
+import { RemoteAccessSettings } from './RemoteAccessSettings.tsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Keys,
@@ -658,6 +659,19 @@ export function TerminalSettings(props: Props) {
                 </button>
               ),
             })),
+    },
+    {
+      id: 'remote',
+      title: 'Truy cập từ xa',
+      icon: settingIcon(
+        <>
+          <circle cx="12" cy="12" r="9" />
+          <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
+        </>
+      ),
+      desc: 'Mở Web Tool qua tên miền riêng bằng Cloudflare Tunnel, có đăng nhập Cloudflare Access.',
+      intro: <RemoteAccessSettings />,
+      rows: [],
     },
     {
       id: 'keys',
